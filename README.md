@@ -48,7 +48,7 @@ The game visual redesign follows a **minimalist, flat design, clean geometry, an
 
 ---
 
-## 🎨 Dual Visual Palettes & Colorblind Cues
+## 🎨 Visual Palettes & Colorblind Accessibility
 
 Every obstacle contains all 4 gameplay colors, ensuring every obstacle sequence is 100% mathematically solvable.
 
@@ -66,8 +66,18 @@ Every obstacle contains all 4 gameplay colors, ensuring every obstacle sequence 
 - **Orchid**: `#B66CFF` (Symbol 3: Diamond)
 - **Background**: `#0E1020`
 
-### Accessibility (Colorblind Mode Support)
-Each color is paired with a distinct geometric symbol (Circle, Square, Triangle, Diamond) drawn both on the ball and at the midpoint of obstacle segments, ensuring color is never the sole visual signal.
+### 3. Colorblind Safe (Universal Palette)
+- **Sky Blue**: `#3CA0FF` (Symbol 0: Circle)
+- **Amber Orange**: `#FF9E1B` (Symbol 1: Square)
+- **Vivid Yellow**: `#F5EB38` (Symbol 2: Triangle)
+- **Lavender Orchid**: `#C275FF` (Symbol 3: Diamond)
+- **Background**: `#0E121E`
+
+### Accessibility & Multimodal Cues
+- **Geometric Symbol Cues**: Each color is paired with a distinct geometric symbol (Circle, Square, Triangle, Diamond) drawn on the ball and at the midpoint of obstacle segments (enlarged to 6.2px for crisp readability at small resolutions), ensuring color is never the sole visual signal.
+- **Keyboard Grid Navigation**: Arrow keys (`←`, `→`, `↑`, `↓`), `Home`, `End`, and `Enter`/`Space` provide seamless keyboard navigation through the 100-level campaign grid.
+- **Screen Reader ARIA Semantics**: Descriptive `aria-label` tags on all icon buttons (`#btn-pause`, all Back buttons, skins) and level cards (e.g. `"Level 12, completed, 2 stars"`, `"Level 40, locked"`).
+- **Comprehensive Reduced Motion**: Honors `prefers-reduced-motion: reduce` and the Settings toggle, disabling animations and transitions across all screens, toasts, and canvas particle bursts.
 
 ---
 
@@ -215,10 +225,12 @@ Appending `?test=1` to the URL (e.g. `index.html?test=1`) exposes `window.__csa`
 
 ---
 
-## 🔒 Reliability & Offline Support
+## 🔒 Reliability, PWA & Offline Support
 
 - **Subresource Integrity (SRI)**: React and ReactDOM 18.3.1 scripts load from CDN using verified SHA-384 integrity hashes (`crossorigin="anonymous"`).
 - **Local Vendor Fallback**: If the CDN is blocked or offline, script `onerror` handlers automatically fall back to local copies in `vendor/react.production.min.js` and `vendor/react-dom.production.min.js`.
+- **Web App Manifest (`manifest.json`)**: Configured for standalone PWA installation with dark theme colors and SVG application icons.
+- **Service Worker (`sw.js`)**: Network-First strategy ensures cached versions can never block updates while enabling full offline gameplay. Automatically guards against `file://` registration.
 
 ---
 

@@ -201,9 +201,80 @@ const assert = require('assert');
     console.log('PASS: Phase 3 Stats view and Save Backup export verified successfully.');
 
     // -----------------------------------------------------------------
-    // 6. Zero console errors
+    // 6. Phase 4 Accessibility & Reach
     // -----------------------------------------------------------------
-    console.log('\n[Check 6] Verifying zero console or runtime errors...');
+    console.log('\n[Check 6] Verifying Phase 4 accessibility & reach features...');
+
+    // 6a. Check aria-labels on buttons and level cards
+    const backBtnAria = await page.getAttribute('#btn-back-settings', 'aria-label');
+    assert.strictEqual(backBtnAria, 'Back to home', 'Expected Back button aria-label to be "Back to home"');
+
+    // Return to campaign level select
+    await page.click('#btn-back-settings');
+    await page.waitForSelector('#btn-campaign');
+    await page.click('#btn-campaign');
+    await page.waitForSelector('.campaign-body');
+
+    const card1Aria = await page.getAttribute('#level-card-1', 'aria-label');
+    assert.ok(card1Aria && card1Aria.includes('completed') && card1Aria.includes('star'), 'Level 1 card aria-label must mention completed & stars, got: ' + card1Aria);
+
+    const card2Aria = await page.getAttribute('#level-card-2', 'aria-label');
+    assert.ok(card2Aria && card2Aria.includes('unlocked'), 'Level 2 card aria-label must mention unlocked, got: ' + card2Aria);
+
+    const card3Aria = await page.getAttribute('#level-card-3', 'aria-label');
+    assert.ok(card3Aria && card3Aria.includes('locked'), 'Level 3 card aria-label must mention locked, got: ' + card3Aria);
+
+    // 6b. Level grid keyboard navigation
+    await page.focus('#level-card-1');
+    await page.keyboard.press('ArrowRight');
+    const focusedCardAfterRight = await page.evaluate(() => document.activeElement ? document.activeElement.id : null);
+    assert.strictEqual(focusedCardAfterRight, 'level-card-2', 'ArrowRight should move focus to level-card-2');
+
+    await page.keyboard.press('ArrowDown');
+    const focusedCardAfterDown = await page.evaluate(() => document.activeElement ? document.activeElement.id : null);
+    assert.strictEqual(focusedCardAfterDown, 'level-card-7', 'ArrowDown should move focus down 1 row (+5)');
+
+    await page.keyboard.press('ArrowLeft');
+    const focusedCardAfterLeft = await page.evaluate(() => document.activeElement ? document.activeElement.id : null);
+    assert.strictEqual(focusedCardAfterLeft, 'level-card-6', 'ArrowLeft should move focus to level-card-6');
+
+    await page.keyboard.press('ArrowUp');
+    const focusedCardAfterUp = await page.evaluate(() => document.activeElement ? document.activeElement.id : null);
+    assert.strictEqual(focusedCardAfterUp, 'level-card-1', 'ArrowUp should move focus back to level-card-1');
+
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.modal-card');
+    assert.ok(await page.isVisible('#btn-start-level'), 'Pressing Enter on level card should open level intro modal');
+    await page.click('#btn-back-intro');
+    await page.waitForSelector('.campaign-body');
+
+    // 6c. Colorblind Safe palette option in Settings
+    await page.click('#btn-back-home');
+    await page.waitForSelector('#btn-settings');
+    await page.click('#btn-settings');
+    await page.waitForSelector('#btn-palette');
+
+    // Cycle palette: currently neon -> click to dusk -> click to cb
+    await page.click('#btn-palette'); // dusk
+    await page.click('#btn-palette'); // cb
+    const palText = await page.innerText('#btn-palette');
+    assert.ok(palText.includes('Colorblind Safe'), 'Expected palette button to display "Colorblind Safe", got: ' + palText);
+    const hasThemeCb = await page.evaluate(() => document.documentElement.classList.contains('theme-cb'));
+    assert.ok(hasThemeCb, 'document.documentElement should have "theme-cb" class when Colorblind Safe palette is selected');
+
+    // 6d. Web app manifest and service worker
+    const manifestLink = await page.$('link[rel="manifest"]');
+    assert.ok(manifestLink, 'Expected link[rel="manifest"] in document head');
+    const manifestHref = await manifestLink.getAttribute('href');
+    assert.strictEqual(manifestHref, 'manifest.json', 'Manifest href should be "manifest.json"');
+
+    await page.click('#btn-back-settings');
+    console.log('PASS: Phase 4 accessibility, keyboard navigation, colorblind palette, and PWA manifest verified.');
+
+    // -----------------------------------------------------------------
+    // 7. Zero console errors
+    // -----------------------------------------------------------------
+    console.log('\n[Check 7] Verifying zero console or runtime errors...');
     assert.strictEqual(
       errors.length,
       0,
@@ -212,7 +283,7 @@ const assert = require('assert');
     console.log('PASS: Zero console or runtime errors during browser session.');
 
     console.log('\n========================================');
-    console.log('ALL PLAYWRIGHT SMOKE CHECKS PASSED (6/6)!');
+    console.log('ALL PLAYWRIGHT SMOKE CHECKS PASSED (7/7)!');
     console.log('========================================');
   } finally {
     await browser.close();

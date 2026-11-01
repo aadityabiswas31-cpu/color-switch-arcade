@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#10121F">
+<link rel="manifest" href="manifest.json">
 <title>Color Switch Arcade</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -46,6 +48,20 @@
   --p: #FF6B4A;
   --y: #B8F23C;
   --v: #B66CFF;
+}
+:root.theme-cb {
+  --bg: #0E121E;
+  --surface: #141929;
+  --surface-2: #1C233A;
+  --surface-elevated: #242D4A;
+  --border: rgba(255, 255, 255, 0.12);
+  --border-hover: rgba(255, 255, 255, 0.24);
+  --tx: #F7F8FF;
+  --tx-dim: #9FA7C5;
+  --c: #3CA0FF; /* High-contrast Sky Blue (Circle) */
+  --p: #FF9E1B; /* High-contrast Amber Orange (Square) */
+  --y: #F5EB38; /* High-contrast Vivid Yellow (Triangle) */
+  --v: #C275FF; /* High-contrast Lavender Orchid (Diamond) */
 }
 
 *, *:before, *:after { box-sizing: inherit; }
@@ -159,11 +175,19 @@ html, body {
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
     }
+    html:not(.low-end).theme-cb .ov {
+      background: rgba(14, 18, 30, 0.88);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
   }
 }
 
 .theme-dusk .ov {
   background: rgba(14, 16, 32, 0.95);
+}
+.theme-cb .ov {
+  background: rgba(14, 18, 30, 0.95);
 }
 
 @keyframes ovIn {
@@ -980,6 +1004,10 @@ h2 {
   touch-action: manipulation;
   transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
   position: relative;
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  box-sizing: border-box;
 }
 .level-card:hover:not(.locked) {
   transform: translateY(-1px);
@@ -1129,6 +1157,59 @@ h2 {
   border-color: var(--p) !important;
   background: rgba(255, 79, 216, 0.08) !important;
 }
+
+/* Accessible keyboard focus rings */
+:focus-visible {
+  outline: 2px solid var(--c) !important;
+  outline-offset: 2px !important;
+}
+
+/* Reduced Motion overrides */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+  .ov, .modal-card, .csa-toast, .win-star, .win-star.active, .rotate-phone-icon, .dash-pause-btn, .level-card {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+html.reduced-motion *,
+html.reduced-motion *::before,
+html.reduced-motion *::after,
+body.reduced-motion *,
+body.reduced-motion *::before,
+body.reduced-motion *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+html.reduced-motion .ov,
+html.reduced-motion .modal-card,
+html.reduced-motion .csa-toast,
+html.reduced-motion .win-star,
+html.reduced-motion .win-star.active,
+html.reduced-motion .rotate-phone-icon,
+html.reduced-motion .dash-pause-btn,
+html.reduced-motion .level-card,
+body.reduced-motion .ov,
+body.reduced-motion .modal-card,
+body.reduced-motion .csa-toast,
+body.reduced-motion .win-star,
+body.reduced-motion .win-star.active,
+body.reduced-motion .rotate-phone-icon,
+body.reduced-motion .dash-pause-btn,
+body.reduced-motion .level-card {
+  animation: none !important;
+  transition: none !important;
+  transform: none !important;
+}
 </style>
 </head>
 <body>
@@ -1163,6 +1244,17 @@ const PALETTES = {
       { id: 'ember', hex: '#FF6B4A' },
       { id: 'lime', hex: '#B8F23C' },
       { id: 'orchid', hex: '#B66CFF' }
+    ]
+  },
+  cb: {
+    id: 'cb',
+    name: 'Colorblind Safe',
+    bg: '#0E121E',
+    colors: [
+      { id: 'blue', hex: '#3CA0FF' },      // High-contrast Sky Blue (Circle)
+      { id: 'orange', hex: '#FF9E1B' },    // High-contrast Amber Orange (Square)
+      { id: 'yellow', hex: '#F5EB38' },    // High-contrast Vivid Yellow (Triangle)
+      { id: 'purple', hex: '#C275FF' }     // High-contrast Lavender Orchid (Diamond)
     ]
   }
 };
@@ -1253,19 +1345,20 @@ function chord(notes, type, on) {
 
 /* ---------- Symbols: secondary cue so color is not the only signal ---------- */
 function sym(c, i, x, y, s) {
+  const sz = s || 6.2;
   c.beginPath();
-  if (i == 0) c.arc(x, y, s * .6, 0, TAU);
-  else if (i == 1) c.rect(x - s * .5, y - s * .5, s, s);
+  if (i == 0) c.arc(x, y, sz * .65, 0, TAU);
+  else if (i == 1) c.rect(x - sz * .55, y - sz * .55, sz * 1.1, sz * 1.1);
   else if (i == 2) {
-    c.moveTo(x, y - s * .65);
-    c.lineTo(x + s * .6, y + s * .45);
-    c.lineTo(x - s * .6, y + s * .45);
+    c.moveTo(x, y - sz * .75);
+    c.lineTo(x + sz * .7, y + sz * .5);
+    c.lineTo(x - sz * .7, y + sz * .5);
     c.closePath();
   } else {
-    c.moveTo(x, y - s * .7);
-    c.lineTo(x + s * .6, y);
-    c.lineTo(x, y + s * .7);
-    c.lineTo(x - s * .6, y);
+    c.moveTo(x, y - sz * .8);
+    c.lineTo(x + sz * .7, y);
+    c.lineTo(x, y + sz * .8);
+    c.lineTo(x - sz * .7, y);
     c.closePath();
   }
   c.fill();
@@ -1656,7 +1749,7 @@ function createGame(canvas, cb) {
 
           c.fillStyle = bgCol;
           const a = o.rot + (j + .5) * w;
-          sym(c, pat[j], Math.cos(a) * R, Math.sin(a) * R, 4.5);
+          sym(c, pat[j], Math.cos(a) * R, Math.sin(a) * R, 6.2);
 
           if (pat[j] === b.col && !opt.hideCue) {
             c.save();
@@ -1700,7 +1793,7 @@ function createGame(canvas, cb) {
 
           c.fillStyle = bgCol;
           const a = o.rot + (j + .5) * w;
-          sym(c, pat[j], Math.cos(a) * R, Math.sin(a) * R, 4.5);
+          sym(c, pat[j], Math.cos(a) * R, Math.sin(a) * R, 6.2);
 
           if (pat[j] === b.col && !opt.hideCue) {
             c.save();
@@ -1746,7 +1839,7 @@ function createGame(canvas, cb) {
 
           c.fillStyle = bgCol;
           const a = o.rot + (i + .5) * QT;
-          sym(c, i, Math.cos(a) * curR, Math.sin(a) * curR, 4.5);
+          sym(c, i, Math.cos(a) * curR, Math.sin(a) * curR, 6.2);
 
           if (i === b.col && !opt.hideCue) {
             c.save();
@@ -1791,7 +1884,7 @@ function createGame(canvas, cb) {
           c.fillStyle = colors[colIdx].hex;
           c.fillRect(x, -7, sw, 14);
           c.fillStyle = bgCol;
-          sym(c, colIdx, x + sw / 2, 0, 4.5);
+          sym(c, colIdx, x + sw / 2, 0, 6.2);
           if (colIdx === b.col && !opt.hideCue) {
             c.fillStyle = '#F7F8FF';
             c.fillRect(x + Math.max(2, sw * 0.08), 10, Math.max(6, sw * 0.84), 2.5);
@@ -1836,7 +1929,7 @@ function createGame(canvas, cb) {
           c.fillRect(0, -9, W, 18);
           c.fillStyle = bgCol;
           for (let x = 45; x < W; x += 90) {
-            sym(c, colIdx, x, 0, 4.5);
+            sym(c, colIdx, x, 0, 6.2);
           }
           if (colIdx === b.col && !opt.hideCue) {
             c.fillStyle = '#F7F8FF';
@@ -1877,7 +1970,7 @@ function createGame(canvas, cb) {
           c.arc(ox, oy, 9, 0, TAU);
           c.fill();
           c.fillStyle = bgCol;
-          sym(c, colIdx, ox, oy, 3.5);
+          sym(c, colIdx, ox, oy, 4.5);
           if (colIdx === b.col && !opt.hideCue) {
             c.strokeStyle = '#FFFFFF';
             c.lineWidth = 2;
@@ -2203,7 +2296,7 @@ function createGame(canvas, cb) {
           // Geometric symbol cue at arc midpoint
           c.fillStyle = bgCol;
           const a = o.rot + (i + .5) * QT;
-          sym(c, i, Math.cos(a) * o.R, Math.sin(a) * o.R, 4.5);
+          sym(c, i, Math.cos(a) * o.R, Math.sin(a) * o.R, 6.2);
 
           // Clean, crisp matching-color passage indicator
           if (i == s.ball.col && (!s.level || !s.level.hideCue)) {
@@ -2242,7 +2335,7 @@ function createGame(canvas, cb) {
 
           // Symbol cue in center of arm
           c.fillStyle = bgCol;
-          sym(c, i, (innerR + outerR) / 2, 0, 4.5);
+          sym(c, i, (innerR + outerR) / 2, 0, 6.2);
 
           // Matching arm clean indicator
           if (isMatch && (!s.level || !s.level.hideCue)) {
@@ -2289,7 +2382,7 @@ function createGame(canvas, cb) {
 
           const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
           c.fillStyle = bgCol;
-          sym(c, k, mx, my, 4.5);
+          sym(c, k, mx, my, 6.2);
 
           // Clean matching edge parallel indicator
           if (isMatch && (!s.level || !s.level.hideCue)) {
@@ -2314,7 +2407,7 @@ function createGame(canvas, cb) {
           c.fillStyle = colors[i].hex;
           c.fillRect(x, -7, 90, 14);
           c.fillStyle = bgCol;
-          sym(c, i, x + 45, 0, 4.5);
+          sym(c, i, x + 45, 0, 6.2);
           if (i == s.ball.col && (!s.level || !s.level.hideCue)) {
             c.fillStyle = '#F7F8FF';
             c.fillRect(x + 6, 10, 78, 2.5);
@@ -2457,7 +2550,7 @@ function createGame(canvas, cb) {
 
     // Colorblind geometric symbol
     c.fillStyle = bgCol;
-    sym(c, b.col, 0, 0, 4.5);
+    sym(c, b.col, 0, 0, 5.0);
 
     // Active Phase Shield Wireframe
     if (s.shields > 0) {
@@ -2745,12 +2838,40 @@ function App() {
   const activePointerId = useRef(null);
 
   useEffect(() => {
+    document.documentElement.classList.remove('theme-dusk', 'theme-cb');
     if (pal === 'dusk') {
       document.documentElement.classList.add('theme-dusk');
-    } else {
-      document.documentElement.classList.remove('theme-dusk');
+    } else if (pal === 'cb') {
+      document.documentElement.classList.add('theme-cb');
     }
   }, [pal]);
+
+  useEffect(() => {
+    const el = document.body || document.documentElement;
+    if (el && el.classList) {
+      if (rm) {
+        el.classList.add('reduced-motion');
+      } else {
+        el.classList.remove('reduced-motion');
+      }
+    }
+  }, [rm]);
+
+  useEffect(() => {
+    const mq = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+    if (!mq) return;
+    const listener = (e) => {
+      if (store.get('rm', null) === null) {
+        setRm(e.matches);
+      }
+    };
+    if (mq.addEventListener) mq.addEventListener('change', listener);
+    else if (mq.addListener) mq.addListener(listener);
+    return () => {
+      if (mq.removeEventListener) mq.removeEventListener('change', listener);
+      else if (mq.removeListener) mq.removeListener(listener);
+    };
+  }, []);
 
   // Low-end device heuristic to skip heavy backdrop blur
   useEffect(() => {
@@ -2855,7 +2976,7 @@ function App() {
       const timer = setTimeout(() => {
         const el = document.getElementById(targetId);
         if (el && el.scrollIntoView) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.scrollIntoView({ behavior: R.current.rm ? 'auto' : 'smooth', block: 'center' });
         }
       }, 70);
       return () => clearTimeout(timer);
@@ -3204,15 +3325,62 @@ function App() {
   const tSnd = () => { unlockAudio(); setSnd(!snd); store.set('snd', !snd); };
   const tgPal = () => {
     unlockAudio();
-    const nextPal = pal === 'neon' ? 'dusk' : 'neon';
+    const palKeys = ['neon', 'dusk', 'cb'];
+    const curIdx = palKeys.indexOf(pal);
+    const nextPal = palKeys[(curIdx + 1) % palKeys.length];
     setPal(nextPal);
     store.set('pal', nextPal);
   };
-  const B = (t, f, cls, id) => h('button', {
-    id,
-    className: 'btn ' + (cls || ''),
-    onClick: (e) => { unlockAudio(); f(e); }
-  }, t);
+  const B = (t, f, cls, id, ariaLabel) => {
+    let lbl = ariaLabel;
+    if (!lbl && typeof t === 'string' && (t.includes('Back') || t.includes('‹ Back') || t.includes('< Back'))) {
+      lbl = 'Back to home';
+    }
+    return h('button', {
+      id,
+      className: 'btn ' + (cls || ''),
+      'aria-label': lbl,
+      onClick: (e) => { unlockAudio(); f(e); }
+    }, t);
+  };
+
+  const handleLevelCardKeyDown = (e, lvId, isUnlocked) => {
+    let targetId = null;
+    const cols = (window.innerWidth <= 340) ? 4 : 5;
+    if (e.key === 'ArrowRight') {
+      targetId = Math.min(100, lvId + 1);
+    } else if (e.key === 'ArrowLeft') {
+      targetId = Math.max(1, lvId - 1);
+    } else if (e.key === 'ArrowDown') {
+      targetId = Math.min(100, lvId + cols);
+    } else if (e.key === 'ArrowUp') {
+      targetId = Math.max(1, lvId - cols);
+    } else if (e.key === 'Home') {
+      targetId = 1;
+    } else if (e.key === 'End') {
+      targetId = 100;
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      unlockAudio();
+      if (!isUnlocked) {
+        triggerToast('Complete Level ' + (lvId - 1) + ' first!');
+      } else {
+        startLevelIntro(lvId);
+      }
+      return;
+    }
+
+    if (targetId !== null && targetId !== lvId) {
+      e.preventDefault();
+      const el = document.getElementById('level-card-' + targetId);
+      if (el) {
+        el.focus();
+        if (el.scrollIntoView) {
+          el.scrollIntoView({ behavior: R.current.rm ? 'auto' : 'smooth', block: 'nearest' });
+        }
+      }
+    }
+  };
 
   const stageDims = computeStageDimensions(viewport.w, viewport.h);
 
@@ -3256,11 +3424,11 @@ function App() {
           ),
           B('ENDLESS', play, 'main', 'btn-play')
         ),
-        h('div', { className: 'dim' }, (prac ? 'Practice Mode' : easy ? 'Easy Mode' : 'Standard Mode') + ' • ' + (pal === 'dusk' ? 'Prism Dusk' : 'Neon Arcade')),
+        h('div', { className: 'dim' }, (prac ? 'Practice Mode' : easy ? 'Easy Mode' : 'Standard Mode') + ' • ' + (PALETTES[pal] ? PALETTES[pal].name : 'Neon Arcade')),
         h('div', { className: 'row' },
-          B('Skins', () => setScreen('skins'), 'sm', 'btn-skins'),
-          B('Stats', () => setScreen('stats'), 'sm', 'btn-stats'),
-          B('Settings', () => setScreen('settings'), 'sm', 'btn-settings')
+          B('Skins', () => setScreen('skins'), 'sm', 'btn-skins', 'Customize skins'),
+          B('Stats', () => setScreen('stats'), 'sm', 'btn-stats', 'View lifetime statistics'),
+          B('Settings', () => setScreen('settings'), 'sm', 'btn-settings', 'Open settings')
         )
       )
     );
@@ -3273,7 +3441,7 @@ function App() {
     ui = h('div', { className: 'campaign-view' },
       h('div', { className: 'campaign-header' },
         h('div', { className: 'campaign-header-left' },
-          B('‹ Back', () => setScreen('home'), 'sm', 'btn-back-home'),
+          B('‹ Back', () => setScreen('home'), 'sm', 'btn-back-home', 'Back to home'),
           h('div', { className: 'campaign-title-area' },
             h('h2', null, 'Campaign'),
             h('span', null, clearedCount + '/100 cleared')
@@ -3303,7 +3471,7 @@ function App() {
                 h('span', { className: 'stage-progress' }, stCleared + '/' + stLevels.length)
               )
             ),
-            h('div', { className: 'level-grid' },
+            h('div', { className: 'level-grid', role: 'grid', 'aria-label': 'Stage ' + st.id + ' ' + st.name + ' levels' },
               stLevels.map((lv) => {
                 const isCompleted = !!campaign.lv[lv.id];
                 const isUnlocked = lv.id <= effectiveUnlocked || isCompleted;
@@ -3311,10 +3479,22 @@ function App() {
                 const cardClass = 'level-card' +
                   (isCompleted ? ' completed' : isUnlocked ? ' unlocked' : ' locked');
 
-                return h('div', {
+                let ariaLabel = 'Level ' + lv.id;
+                if (isCompleted) {
+                  ariaLabel += ', completed, ' + rec.stars + (rec.stars === 1 ? ' star' : ' stars');
+                } else if (isUnlocked) {
+                  ariaLabel += ', unlocked';
+                } else {
+                  ariaLabel += ', locked';
+                }
+
+                return h('button', {
                   key: lv.id,
                   id: 'level-card-' + lv.id,
+                  type: 'button',
                   className: cardClass,
+                  'aria-label': ariaLabel,
+                  tabIndex: 0,
                   onClick: () => {
                     unlockAudio();
                     if (!isUnlocked) {
@@ -3322,16 +3502,17 @@ function App() {
                     } else {
                       startLevelIntro(lv.id);
                     }
-                  }
+                  },
+                  onKeyDown: (e) => handleLevelCardKeyDown(e, lv.id, isUnlocked)
                 },
-                  h('span', { className: 'level-num' }, lv.id),
-                  !isUnlocked && h('span', { className: 'lock-icon' },
+                  h('span', { className: 'level-num', 'aria-hidden': 'true' }, lv.id),
+                  !isUnlocked && h('span', { className: 'lock-icon', 'aria-hidden': 'true' },
                     h('svg', { width: 12, height: 12, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
                       h('rect', { x: 3, y: 11, width: 18, height: 11, rx: 2, ry: 2 }),
                       h('path', { d: 'M7 11V7a5 5 0 0 1 10 0v4' })
                     )
                   ),
-                  isCompleted && h('div', { className: 'card-stars' },
+                  isCompleted && h('div', { className: 'card-stars', 'aria-hidden': 'true' },
                     '★'.repeat(rec.stars)
                   )
                 );
@@ -3406,7 +3587,7 @@ function App() {
           )
         ),
         B('START', () => startLevel(curLevelDef), 'main', 'btn-start-level'),
-        B('Back', () => setScreen('levels'), 'sm', 'btn-back-intro')
+        B('Back', () => setScreen('levels'), 'sm', 'btn-back-intro', 'Back to level select')
       )
     );
   }
@@ -3421,7 +3602,7 @@ function App() {
           onClick: tgPal
         },
           h('span', null, 'Palette Theme'),
-          h('span', { className: 'option-val' }, pal === 'neon' ? 'Neon Arcade' : 'Prism Dusk')
+          h('span', { className: 'option-val' }, PALETTES[pal] ? PALETTES[pal].name : 'Neon Arcade')
         ),
         h('button', {
           className: 'btn option-btn' + (easy ? ' active' : ''),
@@ -3537,7 +3718,7 @@ function App() {
           )
         ),
         h('div', { className: 'dim', style: { fontSize: 11.5, marginTop: 4 } }, 'Changes apply from next run'),
-        B('Back', () => { setResetCampConfirm(false); setScreen('home'); }, 'sm')
+        B('Back', () => { setResetCampConfirm(false); setScreen('home'); }, 'sm', 'btn-back-settings', 'Back to home')
       )
     );
   }
@@ -3555,6 +3736,7 @@ function App() {
               key: k.id,
               className: 'skin-card' + (isSel ? ' selected' : ''),
               disabled: !ok,
+              'aria-label': k.name + ' skin' + (isSel ? ', selected' : ok ? ', unlocked' : ', locked'),
               style: { opacity: ok ? 1 : 0.4 },
               onClick: () => { unlockAudio(); setSkin(k.id); store.set('skin', k.id); }
             },
@@ -3569,7 +3751,7 @@ function App() {
             );
           })
         ),
-        B('Back', () => setScreen('home'), 'sm')
+        B('Back', () => setScreen('home'), 'sm', 'btn-back-skins', 'Back to home')
       )
     );
   }
@@ -3602,12 +3784,12 @@ function App() {
     h('button', {
       className: 'dash-pause-btn',
       id: 'btn-pause',
-      'aria-label': 'Pause',
+      'aria-label': 'Pause game',
       onPointerDown: e => e.stopPropagation(),
       onClick: pause
     },
-      h('span', { className: 'pause-bar' }),
-      h('span', { className: 'pause-bar' })
+      h('span', { className: 'pause-bar', 'aria-hidden': 'true' }),
+      h('span', { className: 'pause-bar', 'aria-hidden': 'true' })
     )
   );
 
@@ -3950,6 +4132,14 @@ function App() {
 }
 
 ReactDOM.createRoot(document.getElementById('root')).render(h(App));
+
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator && (window.location.protocol === 'http:' || window.location.protocol === 'https:')) {
+  window.addEventListener('load', function() {
+    navigator.serviceWorker.register('./sw.js').then(function(reg) {
+      if (reg) reg.update().catch(function() {});
+    }).catch(function() {});
+  });
+}
 })();
 </script>
 </body>
