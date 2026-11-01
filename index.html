@@ -2646,7 +2646,7 @@ function computeStageDimensions(availW, availH) {
 
 /* ---------- React UI ---------- */
 function sanitizeCamp(c) {
-  const def = { v: 1, unlocked: 1, lv: {} };
+  const def = { v: 2, unlocked: 1, lv: {}, stats: { totalAttempts: 0, totalDeaths: 0 } };
   if (!c || typeof c !== 'object') return def;
   let unlocked = parseInt(c.unlocked, 10);
   if (isNaN(unlocked) || unlocked < 1) unlocked = 1;
@@ -2658,11 +2658,23 @@ function sanitizeCamp(c) {
       if (id >= 1 && id <= 100 && v && typeof v === 'object') {
         const best = Math.max(0, parseInt(v.best, 10) || 0);
         const stars = Math.min(3, Math.max(1, parseInt(v.stars, 10) || 1));
-        lv[id] = { best, stars };
+        const attempts = Math.max(0, parseInt(v.attempts, 10) || (best > 0 ? 1 : 0));
+        const deaths = Math.max(0, parseInt(v.deaths, 10) || 0);
+        const bestTime = (v.bestTime != null && !isNaN(parseFloat(v.bestTime))) ? +(parseFloat(v.bestTime).toFixed(2)) : null;
+        lv[id] = { best, stars, attempts, deaths, bestTime };
       }
     }
   }
-  return { v: 1, unlocked, lv };
+  const rawStats = (c.stats && typeof c.stats === 'object') ? c.stats : {};
+  let totalAttempts = Math.max(0, parseInt(rawStats.totalAttempts, 10) || 0);
+  let totalDeaths = Math.max(0, parseInt(rawStats.totalDeaths, 10) || 0);
+  if (totalAttempts === 0) {
+    totalAttempts = Object.values(lv).reduce((sum, item) => sum + (item.attempts || 0), 0);
+  }
+  if (totalDeaths === 0) {
+    totalDeaths = Object.values(lv).reduce((sum, item) => sum + (item.deaths || 0), 0);
+  }
+  return { v: 2, unlocked, lv, stats: { totalAttempts, totalDeaths } };
 }
 
 function App() {
@@ -2689,6 +2701,8 @@ function App() {
 
   const [pal, setPal] = useState(() => store.get('pal', 'neon'));
   const [snd, setSnd] = useState(() => store.get('snd', true));
+  const [haptic, setHaptic] = useState(() => store.get('haptic', true));
+  const [backupText, setBackupText] = useState('');
   const [skin, setSkin] = useState(() => safeNum(store.get('skin', 0)));
   const [first, setFirst] = useState(() => store.get('first', true));
   const [easy, setEasy] = useState(() => store.get('easy', true));
@@ -2708,9 +2722,20 @@ function App() {
 
   const [isRotatePrompt, setIsRotatePrompt] = useState(false);
 
+  const triggerHaptic = (type) => {
+    if (!R.current.haptic) return;
+    if (R.current.rm) return;
+    if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+    try {
+      if (type === 'switch') navigator.vibrate(15);
+      else if (type === 'hit') navigator.vibrate(40);
+      else if (type === 'win') navigator.vibrate([25, 40, 35]);
+    } catch(e) {}
+  };
+
   const cv = useRef(null), g = useRef(null), R = useRef({});
   R.current = {
-    snd, skin, bestScore, bestHeight, screen, easy, prac, rm, pal,
+    snd, skin, bestScore, bestHeight, screen, easy, prac, rm, pal, haptic,
     curLevel, campaign, curLevelDef, levelProgress,
     onWin: (stats) => handleWin(stats),
     onProgress: (p) => setLevelProgress(p)
@@ -2812,10 +2837,21 @@ function App() {
     }, 2200);
   };
 
-  // Auto-scroll next unlocked level card into view
+  // Auto-scroll next unplayed level card into view
   useEffect(() => {
     if (screen === 'levels') {
-      const targetId = 'level-card-' + Math.min(100, campaign.unlocked);
+      let nextUnplayed = 1;
+      const maxUnlocked = Math.min(100, campaign.unlocked || 1);
+      for (let i = 1; i <= maxUnlocked; i++) {
+        if (!campaign.lv || !campaign.lv[i]) {
+          nextUnplayed = i;
+          break;
+        }
+      }
+      if (campaign.lv && campaign.lv[nextUnplayed] && maxUnlocked > nextUnplayed) {
+        nextUnplayed = maxUnlocked;
+      }
+      const targetId = 'level-card-' + nextUnplayed;
       const timer = setTimeout(() => {
         const el = document.getElementById(targetId);
         if (el && el.scrollIntoView) {
@@ -2824,30 +2860,37 @@ function App() {
       }, 70);
       return () => clearTimeout(timer);
     }
-  }, [screen]);
+  }, [screen, campaign.unlocked]);
 
   const handleWin = (stats) => {
+    triggerHaptic('win');
     const total = stats.total || (R.current.curLevelDef ? (window.CSA_CAMPAIGN ? window.CSA_CAMPAIGN.parseSeq(R.current.curLevelDef.seq).length : 5) : 5);
     const perfectRatio = total > 0 ? (stats.perfectPasses / total) : 0;
     let stars = 1;
     if (perfectRatio >= 0.4) stars = 2;
     if (perfectRatio >= 0.8 && stats.shieldsUsed === 0) stars = 3;
 
-    const camp = R.current.campaign || { v: 1, unlocked: 1, lv: {} };
-    const prevLv = camp.lv[stats.levelId] || { best: 0, stars: 0 };
+    const camp = R.current.campaign || { v: 2, unlocked: 1, lv: {}, stats: { totalAttempts: 0, totalDeaths: 0 } };
+    const prevLv = camp.lv[stats.levelId] || { best: 0, stars: 0, attempts: 1, deaths: 0, bestTime: null };
     const isNewBestScore = stats.score > prevLv.best;
     const isFirstTimeClear = !camp.lv[stats.levelId];
+    const clearTime = stats.seconds || +(stats.steps * (1 / 120)).toFixed(2);
+    const prevBestTime = (prevLv && prevLv.bestTime != null) ? prevLv.bestTime : null;
+    const newBestTime = prevBestTime != null ? Math.min(prevBestTime, clearTime) : clearTime;
 
     if (!stats.isPractice) {
       const nextUnlocked = Math.min(100, Math.max(camp.unlocked, stats.levelId + 1));
       const updatedCamp = {
         ...camp,
+        v: 2,
         unlocked: nextUnlocked,
         lv: {
           ...camp.lv,
           [stats.levelId]: {
+            ...prevLv,
             best: Math.max(prevLv.best, stats.score),
-            stars: Math.max(prevLv.stars, stars)
+            stars: Math.max(prevLv.stars, stars),
+            bestTime: newBestTime
           }
         }
       };
@@ -2864,6 +2907,8 @@ function App() {
 
     if (stats.levelId === 100 && !stats.isPractice && isFirstTimeClear) {
       setTimeout(() => setScreen('campdone'), 350);
+    } else if (stats.levelId % 10 === 0 && !stats.isPractice && isFirstTimeClear) {
+      setTimeout(() => setScreen('stagedone'), 350);
     } else {
       setTimeout(() => setScreen('win'), 350);
     }
@@ -2880,12 +2925,31 @@ function App() {
       palette: () => R.current.pal,
       opt: () => ({ easy: R.current.easy, practice: R.current.prac }),
       rm: () => R.current.rm,
+      haptic: (type) => triggerHaptic(type),
       score: setScore,
       height: setHeight,
       getBestHeight: () => R.current.bestHeight,
       milestone: showToast,
       over: (stats) => {
         if (stats.mode === 'level') {
+          triggerHaptic('hit');
+          if (!R.current.prac && stats.levelId) {
+            const camp = R.current.campaign || { v: 2, unlocked: 1, lv: {}, stats: { totalAttempts: 0, totalDeaths: 0 } };
+            const curLv = (camp.lv && camp.lv[stats.levelId]) ? { ...camp.lv[stats.levelId] } : { best: 0, stars: 0, attempts: 0, deaths: 0, bestTime: null };
+            curLv.deaths = (curLv.deaths || 0) + 1;
+            const updatedCamp = {
+              ...camp,
+              v: 2,
+              lv: { ...camp.lv, [stats.levelId]: curLv },
+              stats: {
+                ...camp.stats,
+                totalAttempts: ((camp.stats && camp.stats.totalAttempts) || 0),
+                totalDeaths: ((camp.stats && camp.stats.totalDeaths) || 0) + 1
+              }
+            };
+            store.set('camp', updatedCamp);
+            setCampaign(updatedCamp);
+          }
           setRunStats(stats);
           setTimeout(() => setScreen('lfail'), 300);
           return;
@@ -2958,8 +3022,8 @@ function App() {
         },
         unlockAll: () => {
           const allLv = {};
-          for (let i = 1; i <= 100; i++) allLv[i] = { best: 100, stars: 3 };
-          const c = { v: 1, unlocked: 100, lv: allLv };
+          for (let i = 1; i <= 100; i++) allLv[i] = { best: 100, stars: 3, attempts: 1, deaths: 0, bestTime: 12.5 };
+          const c = { v: 2, unlocked: 100, lv: allLv, stats: { totalAttempts: 100, totalDeaths: 0 } };
           store.set('camp', c);
           setCampaign(c);
         },
@@ -3037,6 +3101,25 @@ function App() {
     setHeight(0);
     R.current.curLevel = lvObj.id;
     R.current.curLevelDef = lvObj;
+
+    if (!R.current.prac && lvObj.id) {
+      const camp = R.current.campaign || { v: 2, unlocked: 1, lv: {}, stats: { totalAttempts: 0, totalDeaths: 0 } };
+      const curLv = (camp.lv && camp.lv[lvObj.id]) ? { ...camp.lv[lvObj.id] } : { best: 0, stars: 0, attempts: 0, deaths: 0, bestTime: null };
+      curLv.attempts = (curLv.attempts || 0) + 1;
+      const updatedCamp = {
+        ...camp,
+        v: 2,
+        lv: { ...camp.lv, [lvObj.id]: curLv },
+        stats: {
+          ...camp.stats,
+          totalAttempts: ((camp.stats && camp.stats.totalAttempts) || 0) + 1,
+          totalDeaths: ((camp.stats && camp.stats.totalDeaths) || 0)
+        }
+      };
+      store.set('camp', updatedCamp);
+      setCampaign(updatedCamp);
+    }
+
     g.current.restart();
     setScreen('play');
     if (first) {
@@ -3096,6 +3179,10 @@ function App() {
       } else if (e.code === 'Escape' && R.current.screen === 'play') {
         e.preventDefault();
         pause();
+      } else if (e.code === 'KeyR' && (R.current.screen === 'pause' || R.current.screen === 'lfail' || R.current.screen === 'over')) {
+        e.preventDefault();
+        if (R.current.curLevelDef) startLevel(R.current.curLevelDef);
+        else play();
       }
     };
     window.addEventListener('keydown', k);
@@ -3172,6 +3259,7 @@ function App() {
         h('div', { className: 'dim' }, (prac ? 'Practice Mode' : easy ? 'Easy Mode' : 'Standard Mode') + ' • ' + (pal === 'dusk' ? 'Prism Dusk' : 'Neon Arcade')),
         h('div', { className: 'row' },
           B('Skins', () => setScreen('skins'), 'sm', 'btn-skins'),
+          B('Stats', () => setScreen('stats'), 'sm', 'btn-stats'),
           B('Settings', () => setScreen('settings'), 'sm', 'btn-settings')
         )
       )
@@ -3200,13 +3288,20 @@ function App() {
         stages.map((st) => {
           const stLevels = levels.filter(l => l.stage === st.id);
           const stCleared = stLevels.filter(l => campaign.lv[l.id]).length;
+          const stStars = stLevels.reduce((acc, l) => acc + (campaign.lv[l.id] ? (campaign.lv[l.id].stars || 0) : 0), 0);
+          const maxStageStars = stLevels.length * 3;
           return h('div', { key: st.id, className: 'stage-section' },
             h('div', { className: 'stage-header' },
               h('div', null,
                 h('span', { className: 'stage-name' }, 'Stage ' + st.id + ' · ' + st.name),
                 h('div', { className: 'stage-meta' }, st.theme)
               ),
-              h('span', { className: 'stage-progress' }, stCleared + '/' + stLevels.length)
+              h('div', { className: 'stage-header-right', style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+                h('span', { className: 'stage-stars', id: 'stage-' + st.id + '-stars', style: { fontSize: 12, fontWeight: 700, color: 'var(--y)' } },
+                  '★ ' + stStars + '/' + maxStageStars
+                ),
+                h('span', { className: 'stage-progress' }, stCleared + '/' + stLevels.length)
+              )
             ),
             h('div', { className: 'level-grid' },
               stLevels.map((lv) => {
@@ -3286,6 +3381,30 @@ function App() {
             )
           )
         ),
+        h('div', { className: 'lintro-stars-guide', id: 'lintro-stars-guide', style: {
+          background: 'rgba(255, 255, 255, 0.03)',
+          border: '1px solid var(--border)',
+          borderRadius: 'var(--radius-sm)',
+          padding: '8px 10px',
+          margin: '10px 0 12px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '5px',
+          fontSize: '11.5px'
+        } },
+          h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
+            h('span', { style: { color: 'var(--y)', fontWeight: 700 } }, '★'),
+            h('span', { className: 'dim' }, 'Clear level (reach finish line)')
+          ),
+          h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
+            h('span', { style: { color: 'var(--y)', fontWeight: 700 } }, '★★'),
+            h('span', { className: 'dim' }, '≥40% perfect passes (' + Math.ceil((seq.length || 5) * 0.4) + '/' + (seq.length || 5) + ')')
+          ),
+          h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
+            h('span', { style: { color: 'var(--y)', fontWeight: 700 } }, '★★★'),
+            h('span', { className: 'dim' }, '≥80% perfect (' + Math.ceil((seq.length || 5) * 0.8) + '/' + (seq.length || 5) + ') + 0 shields used')
+          )
+        ),
         B('START', () => startLevel(curLevelDef), 'main', 'btn-start-level'),
         B('Back', () => setScreen('levels'), 'sm', 'btn-back-intro')
       )
@@ -3333,6 +3452,15 @@ function App() {
           h('span', { className: 'option-val' }, snd ? 'ON' : 'OFF')
         ),
         h('button', {
+          id: 'btn-haptic',
+          className: 'btn option-btn' + (haptic && !rm ? ' active' : ''),
+          onClick: () => tg('haptic', haptic, setHaptic)
+        },
+          h('span', null, 'Haptic Feedback'),
+          h('span', { className: 'option-val' }, rm ? 'OFF (Reduced Motion)' : (haptic ? 'ON' : 'OFF'))
+        ),
+        B('View Statistics', () => { setResetCampConfirm(false); setScreen('stats'); }, '', 'btn-view-stats'),
+        h('button', {
           id: 'btn-reset-camp',
           className: 'btn option-btn option-btn-danger',
           onClick: () => {
@@ -3340,7 +3468,7 @@ function App() {
             if (!resetCampConfirm) {
               setResetCampConfirm(true);
             } else {
-              const fresh = { v: 1, unlocked: 1, lv: {} };
+              const fresh = { v: 2, unlocked: 1, lv: {}, stats: { totalAttempts: 0, totalDeaths: 0 } };
               store.set('camp', fresh);
               setCampaign(fresh);
               setResetCampConfirm(false);
@@ -3353,7 +3481,62 @@ function App() {
             resetCampConfirm ? 'TAP TO CONFIRM' : 'RESET'
           )
         ),
-        h('div', { className: 'dim', style: { fontSize: 11.5, marginTop: 2 } }, 'Changes apply from next run'),
+        h('div', { style: { marginTop: 10, borderTop: '1px solid var(--border)', paddingTop: 10, width: '100%' } },
+          h('div', { style: { fontSize: 11.5, fontWeight: 700, color: 'var(--c)', letterSpacing: '.06em', marginBottom: 6 } }, 'SAVE BACKUP & RESTORE'),
+          h('textarea', {
+            id: 'backup-json-textarea',
+            style: {
+              width: '100%',
+              height: 56,
+              background: 'rgba(0,0,0,0.3)',
+              border: '1px solid var(--border)',
+              borderRadius: 'var(--radius-sm)',
+              color: 'var(--tx)',
+              fontFamily: 'monospace',
+              fontSize: 11,
+              padding: '6px 8px',
+              boxSizing: 'border-box',
+              resize: 'vertical',
+              marginBottom: 8
+            },
+            placeholder: 'Paste save JSON here or click Export...',
+            value: backupText,
+            onChange: e => setBackupText(e.target.value)
+          }),
+          h('div', { className: 'row', style: { width: '100%', gap: 8 } },
+            B('Export Backup', () => {
+              unlockAudio();
+              const curCamp = store.get('camp', null) || sanitizeCamp(null);
+              const jsonStr = JSON.stringify(curCamp, null, 2);
+              setBackupText(jsonStr);
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(jsonStr).catch(() => {});
+              }
+              triggerToast('Backup exported to box & clipboard');
+            }, 'sm', 'btn-export-backup'),
+            B('Import Backup', () => {
+              unlockAudio();
+              if (!backupText || !backupText.trim()) {
+                triggerToast('Paste JSON backup text first');
+                return;
+              }
+              try {
+                const parsed = JSON.parse(backupText.trim());
+                if (!parsed || typeof parsed !== 'object') {
+                  triggerToast('Invalid JSON structure');
+                  return;
+                }
+                const sanitized = sanitizeCamp(parsed);
+                store.set('camp', sanitized);
+                setCampaign(sanitized);
+                triggerToast('Backup restored successfully!');
+              } catch (err) {
+                triggerToast('Failed to parse backup JSON');
+              }
+            }, 'sm main', 'btn-import-backup')
+          )
+        ),
+        h('div', { className: 'dim', style: { fontSize: 11.5, marginTop: 4 } }, 'Changes apply from next run'),
         B('Back', () => { setResetCampConfirm(false); setScreen('home'); }, 'sm')
       )
     );
@@ -3437,7 +3620,7 @@ function App() {
       h('div', { className: 'modal-card' },
         h('h2', null, isLevelMode ? ('Level ' + curLevelDef.id + ' Paused') : 'Game Paused'),
         B('Resume', resume, 'main', 'btn-resume'),
-        B('Restart', () => (isLevelMode ? startLevel(curLevelDef) : play()), '', 'btn-restart-pause'),
+        B('Quick Restart', () => (isLevelMode ? startLevel(curLevelDef) : play()), '', 'btn-restart-pause'),
         isLevelMode && B('Level Select', () => setScreen('levels'), '', 'btn-level-select-pause'),
         B(snd ? 'Sound On' : 'Sound Off', tSnd, 'sm'),
         B('Home', () => setScreen('home'), 'sm', 'btn-home-pause')
@@ -3526,9 +3709,45 @@ function App() {
             h('div', { className: 'stat-box-val' }, runStats.score)
           )
         ),
-        B('RETRY', () => startLevel(curLevelDef), 'main', 'btn-restart'),
+        B('QUICK RETRY', () => startLevel(curLevelDef), 'main', 'btn-restart'),
         B('Level Select', () => setScreen('levels'), '', 'btn-level-select'),
         B('Home', () => setScreen('home'), 'sm', 'btn-home')
+      )
+    );
+  }
+
+  if (screen === 'stagedone' && runStats) {
+    const stageNum = Math.floor(runStats.levelId / 10);
+    const stageObj = (window.CSA_CAMPAIGN && window.CSA_CAMPAIGN.STAGES)
+      ? window.CSA_CAMPAIGN.STAGES.find(s => s.stage === stageNum)
+      : null;
+    const stageLevels = (window.CSA_CAMPAIGN ? window.CSA_CAMPAIGN.LEVELS.filter(l => l.stage === stageNum) : []);
+    const stageStars = stageLevels.reduce((sum, l) => sum + ((campaign.lv && campaign.lv[l.id]) ? campaign.lv[l.id].stars : 0), 0);
+    const maxStageStars = stageLevels.length * 3;
+
+    ui = h('div', { className: 'ov' },
+      h('div', { className: 'modal-card', style: { maxWidth: 330 } },
+        h('div', { className: 'record-badge', style: { background: 'rgba(255, 212, 71, 0.2)', borderColor: 'var(--y)', color: 'var(--y)' } },
+          '★ STAGE ' + stageNum + ' COMPLETE ★'
+        ),
+        h('h2', { style: { margin: '8px 0 2px 0' } }, stageObj ? stageObj.name : ('Stage ' + stageNum)),
+        h('div', { className: 'dim', style: { fontSize: 12, marginBottom: 12 } },
+          stageObj ? (stageObj.focus + ' · ' + stageObj.difficulty) : 'Stage Complete'
+        ),
+        h('div', { className: 'stats-grid', style: { margin: '12px 0 16px' } },
+          h('div', { className: 'stat-box score-box highlight' },
+            h('div', { className: 'stat-box-title' }, 'STARS EARNED'),
+            h('div', { className: 'stat-box-val', style: { color: 'var(--y)' } }, stageStars + ' / ' + maxStageStars),
+            h('div', { className: 'stat-box-best' }, 'Stage ' + stageNum + ' Total')
+          ),
+          h('div', { className: 'stat-box height-box highlight' },
+            h('div', { className: 'stat-box-title' }, 'LEVELS CLEARED'),
+            h('div', { className: 'stat-box-val', style: { color: '#25E27A' } }, '10 / 10'),
+            h('div', { className: 'stat-box-best' }, '100% Cleared')
+          )
+        ),
+        B('NEXT STAGE', () => startLevelIntro(runStats.levelId + 1), 'main', 'btn-next-stage'),
+        B('Level Select', () => setScreen('levels'), 'sm', 'btn-level-select')
       )
     );
   }
@@ -3555,6 +3774,56 @@ function App() {
         ),
         B('Level Select', () => setScreen('levels'), 'main', 'btn-level-select'),
         B('Home', () => setScreen('home'), 'sm', 'btn-home')
+      )
+    );
+  }
+
+  if (screen === 'stats') {
+    const totalAttempts = (campaign.stats && campaign.stats.totalAttempts) || 0;
+    const totalDeaths = (campaign.stats && campaign.stats.totalDeaths) || 0;
+    const levelsPlayed = Object.keys(campaign.lv || {}).length;
+
+    ui = h('div', { className: 'ov' },
+      h('div', { className: 'modal-card', style: { maxWidth: 360, maxHeight: '85vh', display: 'flex', flexDirection: 'column' } },
+        h('h2', { style: { margin: '0 0 10px 0' } }, 'Game Statistics'),
+        h('div', { className: 'stats-grid', style: { marginBottom: 10 } },
+          h('div', { className: 'stat-box score-box' },
+            h('div', { className: 'stat-box-title' }, 'TOTAL ATTEMPTS'),
+            h('div', { className: 'stat-box-val', id: 'stats-total-attempts' }, totalAttempts.toLocaleString())
+          ),
+          h('div', { className: 'stat-box height-box' },
+            h('div', { className: 'stat-box-title' }, 'TOTAL DEATHS'),
+            h('div', { className: 'stat-box-val', id: 'stats-total-deaths' }, totalDeaths.toLocaleString())
+          )
+        ),
+        h('div', { className: 'stats-grid', style: { marginBottom: 12 } },
+          h('div', { className: 'stat-box' },
+            h('div', { className: 'stat-box-title' }, 'LEVELS CLEARED'),
+            h('div', { className: 'stat-box-val', style: { color: 'var(--c)' } }, clearedCount + ' / 100')
+          ),
+          h('div', { className: 'stat-box' },
+            h('div', { className: 'stat-box-title' }, 'STARS EARNED'),
+            h('div', { className: 'stat-box-val', style: { color: 'var(--y)' } }, totalStars + ' / 300 ★')
+          )
+        ),
+        h('div', { className: 'dim', style: { fontSize: 11.5, fontWeight: 700, letterSpacing: '.06em', marginBottom: 6 } }, 'LEVEL BREAKDOWN'),
+        h('div', { style: { flex: 1, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '6px 8px', marginBottom: 12, minHeight: 80, maxHeight: 180 } },
+          levelsPlayed === 0
+            ? h('div', { className: 'dim', style: { textAlign: 'center', padding: '16px 0', fontSize: 12 } }, 'No levels played yet.')
+            : Object.entries(campaign.lv || {}).map(([id, lData]) => {
+                const lvDef = (window.CSA_CAMPAIGN ? window.CSA_CAMPAIGN.LEVELS.find(l => l.id === +id) : null);
+                return h('div', {
+                  key: id,
+                  style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 0', borderBottom: '1px solid rgba(255,255,255,0.05)', fontSize: 12 }
+                },
+                  h('span', { style: { fontWeight: 700 } }, 'L' + id + ' ' + (lvDef ? lvDef.name : '')),
+                  h('span', { className: 'dim', style: { fontSize: 11 } },
+                    (lData.attempts || 0) + ' tries · ' + (lData.deaths || 0) + ' fails' + (lData.bestTime != null ? (' · ' + lData.bestTime + 's') : '')
+                  )
+                );
+              })
+        ),
+        B('Back', () => setScreen('home'), 'main', 'btn-back-stats')
       )
     );
   }

@@ -192,7 +192,7 @@ npm run test:all
 Appending `?test=1` to the URL (e.g. `index.html?test=1`) exposes `window.__csa` for automated testing and debugging:
 
 - `window.__csa.getState()`: Returns the live engine state (ball position, score, height, camera, mode, etc.).
-- `window.__csa.getCampaign()`: Returns the active in-memory campaign state (`{ v: 1, unlocked, lv }`).
+- `window.__csa.getCampaign()`: Returns the active in-memory campaign state (`{ v: 2, unlocked, lv, stats }`).
 - `window.__csa.startLevel(id)`: Starts a campaign level by ID (1–100).
 - `window.__csa.autoplay(id)`: Autoplays a level headlessly until victory or death, returning run metrics.
 - `window.__csa.unlockAll()`: Instantly unlocks all 100 levels with 3 stars.
@@ -200,6 +200,18 @@ Appending `?test=1` to the URL (e.g. `index.html?test=1`) exposes `window.__csa`
 - `window.__csa.tap()`: Simulates a player tap / step forward.
 - `window.__csa.safe()`: Runs the look-ahead solver to evaluate whether stepping forward now is collision-safe.
 - `window.__csa.levels`: Direct reference to the array of 100 level definitions.
+
+---
+
+## 🌟 Player Experience & Campaign Features
+
+- **Level Screen Auto-Scroll & Stage Stars**: Opening Campaign auto-scrolls directly to the next unplayed level card (`#level-card-N`). Each stage header displays earned stars out of total possible stars (`X / 30 ★`).
+- **Clear Star Requirements**: Level intro modals display the exact criteria for 1, 2, and 3 stars based on level obstacle counts (1★: Finish level, 2★: $\ge 40\%$ perfect passes, 3★: $\ge 80\%$ perfect passes + 0 shields used).
+- **Instant Retry**: Fast restart buttons on both the fail screen (`#btn-quick-retry`) and pause menu (`#btn-quick-restart`), plus keyboard shortcut (`R` key) for instant retry without intermediate screens.
+- **Stage Complete Modal**: Clearing the final level of a stage (Levels 10, 20, ..., 90) for the first time displays a Stage Complete summary with stars earned, 10/10 clear status, and a "Next Stage" button. It never auto-starts gameplay.
+- **Haptic Vibration**: Short vibration pulses via `navigator.vibrate` on color switches (15ms), obstacle/shield collisions (40ms), and level wins ([25ms, 40ms, 35ms]). Configurable via a toggle in Settings; automatically disabled when Reduced Motion is enabled.
+- **Lifetime Statistics**: Comprehensive game stats tracking total attempts, total deaths, levels cleared, and stars earned, plus per-level breakdown of attempts, fails, and best completion times.
+- **Save Backup & Restore**: Settings includes a Save Backup & Restore utility allowing players to export and import their campaign progress as validated JSON text. Migrations safely upgrade older `v: 1` saves to `v: 2` without data loss.
 
 ---
 

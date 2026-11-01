@@ -207,4 +207,14 @@ const allUnlocked = JSON.parse(env1.storage['csa_camp']);
 if (allUnlocked.unlocked !== 100 || Object.keys(allUnlocked.lv).length !== 100) throw new Error('unlockAll did not unlock 100 levels');
 console.log('PASS: unlockAll unlocked all 100 levels');
 
+console.log('\n--- 7. Testing v:1 to v:2 Migration and Stats Tracking ---');
+const envV1 = createEnv({
+  csa_camp: JSON.stringify({ v: 1, unlocked: 2, lv: { 1: { best: 100, stars: 2 } } })
+});
+const campV2 = envV1.sandbox.window.__csa.getCampaign();
+if (campV2.v !== 2) throw new Error('Expected migrated save to have v=2, got: ' + campV2.v);
+if (campV2.lv[1].attempts < 1) throw new Error('Expected attempts backfilled to >= 1');
+if (campV2.stats.totalAttempts < 1) throw new Error('Expected totalAttempts backfilled');
+console.log('PASS: v:1 save seamlessly migrated to v:2 with stats');
+
 console.log('\nALL PHASE 5 TESTS PASSED!');

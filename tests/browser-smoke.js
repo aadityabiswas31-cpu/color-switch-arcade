@@ -54,6 +54,10 @@ const assert = require('assert');
         !headerText.toLowerCase().includes('undefined'),
         'Stage ' + (i + 1) + ' header contains "undefined": ' + headerText
       );
+      assert.ok(
+        headerText.includes('★'),
+        'Stage ' + (i + 1) + ' header must contain stage star total (★), got: ' + headerText
+      );
 
       const stageCards = await stages[i].$$('.level-card');
       assert.strictEqual(
@@ -103,6 +107,8 @@ const assert = require('assert');
     await page.waitForSelector('.modal-card');
     const intro1Text = await page.innerText('.modal-card');
     assert.ok(intro1Text.includes('Level 1'), 'Level 1 intro modal did not open');
+    assert.ok(intro1Text.includes('Clear level') || intro1Text.includes('finish line'), 'Level 1 intro modal must show 1 star goal');
+    assert.ok(intro1Text.includes('perfect passes'), 'Level 1 intro modal must show perfect-pass ratio goals');
 
     // Click START
     await page.click('#btn-start-level');
@@ -170,9 +176,34 @@ const assert = require('assert');
     console.log('PASS: Progress successfully survived page reload.');
 
     // -----------------------------------------------------------------
-    // 5. Zero console errors
+    // 5. Phase 3 UI features: Stats and Save Backup
     // -----------------------------------------------------------------
-    console.log('\n[Check 5] Verifying zero console or runtime errors...');
+    console.log('\n[Check 5] Verifying Phase 3 features (Stats screen & Save backup)...');
+    await page.click('#btn-back-home');
+    await page.waitForSelector('#btn-stats');
+
+    // Open Stats view
+    await page.click('#btn-stats');
+    await page.waitForSelector('#stats-total-attempts');
+    const attemptsText = await page.innerText('#stats-total-attempts');
+    assert.ok(parseInt(attemptsText, 10) >= 1, 'Expected at least 1 attempt recorded in stats, got ' + attemptsText);
+    await page.click('#btn-back-stats');
+    await page.waitForSelector('#btn-settings');
+
+    // Open Settings view and verify backup export
+    await page.click('#btn-settings');
+    await page.waitForSelector('#btn-export-backup');
+    await page.click('#btn-export-backup');
+    const exportedText = await page.inputValue('#backup-json-textarea');
+    const parsedExport = JSON.parse(exportedText);
+    assert.strictEqual(parsedExport.v, 2, 'Exported backup must have schema version v: 2');
+    assert.ok(parsedExport.unlocked >= 2, 'Exported backup must have unlocked >= 2');
+    console.log('PASS: Phase 3 Stats view and Save Backup export verified successfully.');
+
+    // -----------------------------------------------------------------
+    // 6. Zero console errors
+    // -----------------------------------------------------------------
+    console.log('\n[Check 6] Verifying zero console or runtime errors...');
     assert.strictEqual(
       errors.length,
       0,
@@ -181,7 +212,7 @@ const assert = require('assert');
     console.log('PASS: Zero console or runtime errors during browser session.');
 
     console.log('\n========================================');
-    console.log('ALL PLAYWRIGHT SMOKE CHECKS PASSED (5/5)!');
+    console.log('ALL PLAYWRIGHT SMOKE CHECKS PASSED (6/6)!');
     console.log('========================================');
   } finally {
     await browser.close();
