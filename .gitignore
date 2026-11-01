@@ -1,2 +1,4 @@
 *.crdownload
 .vscode/
+node_modules/
+

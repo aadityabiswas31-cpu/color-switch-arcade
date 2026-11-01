@@ -129,27 +129,84 @@ Pure synthesized Web Audio API sound generator (0 external audio files):
 
 ---
 
-## 🧪 Honest Testing Report
+## 🧪 Testing Suite & Quality Assurance
 
-### 1. Headless Unit Tests (`scratch/test_game.js`) — *Passed*
-- Tested `safeNum` and fallback handling on invalid/missing inputs.
-- Tested legacy localStorage key migration (`csa_best` $\to$ `csa_bestScore`).
-- Verified height monotonicity: upward climb increments height; Practice Mode pushbacks do NOT decrease or artificially increase height.
-- Verified milestone bonus deduplication: milestones fire only once per run.
-- Verified game over comparison metrics and new record flags.
+The project features a comprehensive test harness across offline bots, headless sandboxes, and real-browser automation.
 
-### 2. Top HUD Layout & Responsiveness (`scratch/test_hud_layout.js`) — *Passed*
-- Verified flexbox row `[ SCORE ] [ HEIGHT ] [ PAUSE ]` aligned to the top-left with 18px padding and 11px gap.
-- Verified Score card width ($86\text{px}$), Height card width ($90\text{px}$), and Pause button ($36\text{px}$). Total HUD width is $252\text{px}$, leaving 114px+ open space on the right with 0 obstacle overlap.
-- Verified event propagation isolation (`e.stopPropagation()`) preventing accidental ball taps when interacting with HUD cards or pause button.
+### 1. Offline Solvability Validator (`tools/validate-levels.js`)
+- Simulates exact engine collision logic (`hit()` rules) in a deterministic simulation loop.
+- Enforces a maximum wait time constraint (`MAX_WAIT <= 5s`) across all 100 levels, failing if any level stalls the player for longer than 5 seconds.
+- Verifies 100/100 level solvability in both Easy and Standard modes.
+- Prints the 5 longest-wait levels at the end of each validation run.
 
-### 3. Look-Ahead Bot Simulation (`scratch/test_lookahead_bot.js`) — *Passed*
-- Tested the autonomous bot using the game's actual `_safe()` predictive trajectory algorithm across all obstacle types (Rings, Crosses, Gates, Diamonds), color switch orbs, and shield pickups:
-  - **Easy Mode**: Completed **400+ points** across 27+ consecutive obstacles in 8,771 simulation ticks with **0 deaths**.
-  - **Standard Mode**: Completed **400+ points** across 27+ consecutive obstacles in 7,446 simulation ticks with **0 deaths**.
+### 2. Campaign Progression & Persistence Tests (`tests/test-phase5.js`)
+- **Fresh Profile Initialization**: Asserts fresh storage initializes with `unlocked = 1` and empty level progress.
+- **Progression**: Asserts completing Level 1 unlocks Level 2 and records score and stars.
+- **Replay Preservation**: Replays levels with lower scores and asserts that saved best score and stars never decrease.
+- **Practice Mode Isolation**: Asserts Practice Mode runs do not save progress or unlock campaign levels.
+- **Corrupt Storage Recovery**: Asserts malformed JSON and corrupted storage objects gracefully reset to `unlocked = 1` with an empty `lv` object without crashing.
+- **Dev Hook `unlockAll`**: Verifies that `window.__csa.unlockAll()` unlocks all 100 levels with full records.
 
-### 4. CDP Visual Verification (`scratch/inspect_running_game.js`) — *Passed*
-- Connected via Chrome DevTools Protocol to inspect the running DOM and capture screenshot artifacts. Verified computed styles: surface `#171A2A`, borders `rgba(255,255,255,0.10)`, no overlapping text, and clean dark canvas rendering.
+### 3. Responsive & CSS Architecture Checks (`tests/test-phase6.js`)
+- Asserts 44px minimum touch targets for all cards and buttons.
+- Verifies responsive 5-column level grid layout and 4-column mobile breakpoint ($\le 340\text{px}$).
+- Validates safe-area insets (`env(safe-area-inset-*)`), `touch-action: manipulation`, toast notifications, modal styles, and win star display.
+
+### 4. Full 100-Level Engine Simulation (`tests/test-campaign.js`)
+- Runs `validate-levels.js` first.
+- Mounts the actual game engine in a headless Node VM sandbox.
+- Exercises all 100 levels via `window.__csa.autoplay(id)` in both Easy and Standard modes (200 total runs), ensuring 100% solvability with zero crashes.
+
+### 5. Real-Browser Playwright Smoke Test (`tests/browser-smoke.js`)
+Automates Chromium to verify real browser behavior and end-to-end integration:
+- **Campaign Grid**: Checks that the Level Select screen displays exactly 100 cards (10 per stage across 10 stages) and no stage header contains `"undefined"`.
+- **Locked Level Guard**: Confirms locked levels cannot be opened and display a prerequisite toast notification.
+- **Win & Progression Flow**: Completes Level 1, asserts the Win modal appears, clicks "NEXT LEVEL", and verifies it opens the Level 2 intro modal without auto-starting gameplay.
+- **Persistence Across Reloads**: Asserts that earned progress and unlocked levels survive a page reload.
+- **Zero Console Errors**: Listens for `pageerror` and `console.error` events, asserting 0 runtime errors throughout the test.
+
+---
+
+## 🛠️ NPM Scripts
+
+The project includes convenient npm scripts in `package.json`:
+
+```bash
+# Run offline level solvability validation
+npm run validate
+
+# Run headless unit and progression test suites
+npm test
+
+# Run real-browser Playwright smoke test
+npm run test:browser
+
+# Run all test suites (validator + headless + Playwright)
+npm run test:all
+```
+
+---
+
+## 🔧 Developer Hooks (`?test=1`)
+
+Appending `?test=1` to the URL (e.g. `index.html?test=1`) exposes `window.__csa` for automated testing and debugging:
+
+- `window.__csa.getState()`: Returns the live engine state (ball position, score, height, camera, mode, etc.).
+- `window.__csa.getCampaign()`: Returns the active in-memory campaign state (`{ v: 1, unlocked, lv }`).
+- `window.__csa.startLevel(id)`: Starts a campaign level by ID (1–100).
+- `window.__csa.autoplay(id)`: Autoplays a level headlessly until victory or death, returning run metrics.
+- `window.__csa.unlockAll()`: Instantly unlocks all 100 levels with 3 stars.
+- `window.__csa.step(n)`: Steps physics forward by `n` simulation ticks (1/120s each).
+- `window.__csa.tap()`: Simulates a player tap / step forward.
+- `window.__csa.safe()`: Runs the look-ahead solver to evaluate whether stepping forward now is collision-safe.
+- `window.__csa.levels`: Direct reference to the array of 100 level definitions.
+
+---
+
+## 🔒 Reliability & Offline Support
+
+- **Subresource Integrity (SRI)**: React and ReactDOM 18.3.1 scripts load from CDN using verified SHA-384 integrity hashes (`crossorigin="anonymous"`).
+- **Local Vendor Fallback**: If the CDN is blocked or offline, script `onerror` handlers automatically fall back to local copies in `vendor/react.production.min.js` and `vendor/react-dom.production.min.js`.
 
 ---
 

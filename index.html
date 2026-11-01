@@ -1134,8 +1134,8 @@ h2 {
 <body>
 <div id="root"></div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js" integrity="sha384-DGyLxAyjq0f9SPpVevD6IgztCFlnMF6oW/XQGmfe+IsZ8TqEiDrcHkMLKI6fiB/Z" crossorigin="anonymous" onerror="this.onerror=null;document.write('<script src=&quot;vendor/react.production.min.js&quot;><\/script>')"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js" integrity="sha384-gTGxhz21lVGYNMcdJOyq01Edg0jhn/c22nsx0kyqP0TxaV5WVdsSH1fSDUf5YJj1" crossorigin="anonymous" onerror="this.onerror=null;document.write('<script src=&quot;vendor/react-dom.production.min.js&quot;><\/script>')"></script>
 <script src="levels.js"></script>
 <script>
 (function(){
@@ -2948,6 +2948,7 @@ function App() {
     if (typeof window !== 'undefined' && window.location && window.location.search.includes('test=1')) {
       window.__csa = {
         getState: () => (g.current ? g.current.getState() : null),
+        getCampaign: () => R.current.campaign,
         step: (n) => g.current && g.current.step(n),
         tap: () => g.current && g.current.tap(),
         safe: () => g.current && g.current._safe(),
@@ -3129,7 +3130,7 @@ function App() {
   const stageDims = computeStageDimensions(viewport.w, viewport.h);
 
   const isTestMode = (typeof window !== 'undefined' && window.location && window.location.search.includes('test=1'));
-  const effectiveUnlocked = isTestMode ? 100 : campaign.unlocked;
+  const effectiveUnlocked = campaign.unlocked;
   const clearedCount = Object.keys(campaign.lv || {}).length;
   const totalStars = Object.values(campaign.lv || {}).reduce((acc, v) => acc + (v.stars || 0), 0);
   const totalCampScore = Object.values(campaign.lv || {}).reduce((acc, v) => acc + (v.best || 0), 0);

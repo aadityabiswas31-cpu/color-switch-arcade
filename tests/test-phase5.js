@@ -55,12 +55,28 @@ const mockCanvas = {
 
 function createEnv(initialStorage = {}) {
   const envStorage = { ...initialStorage };
+  const stateSlots = [];
+  let stateIdx = 0;
+  let componentFn = null;
+
+  function rerender() {
+    stateIdx = 0;
+    if (componentFn) componentFn();
+  }
+
   const mockReact = {
     createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
     useState: (init) => {
-      const val = typeof init === 'function' ? init() : init;
-      const setter = (newVal) => {};
-      return [val, setter];
+      const slot = stateIdx++;
+      if (stateSlots[slot] === undefined) {
+        stateSlots[slot] = typeof init === 'function' ? init() : init;
+      }
+      const setter = (newVal) => {
+        const nextVal = typeof newVal === 'function' ? newVal(stateSlots[slot]) : newVal;
+        stateSlots[slot] = nextVal;
+        rerender();
+      };
+      return [stateSlots[slot], setter];
     },
     useRef: (init) => ({ current: init === null ? mockCanvas : init }),
     useEffect: (fn) => fn(),
@@ -75,7 +91,10 @@ function createEnv(initialStorage = {}) {
     ReactDOM: {
       createRoot: () => ({
         render: (element) => {
-          if (element && typeof element.type === 'function') element.type();
+          if (element && typeof element.type === 'function') {
+            componentFn = element.type;
+            rerender();
+          }
         }
       })
     },
@@ -125,14 +144,22 @@ if (!afterWin1.lv[1] || afterWin1.lv[1].best <= 0 || afterWin1.lv[1].stars < 1) 
 console.log('PASS: Level 1 win unlocked Level 2 with stars:', afterWin1.lv[1].stars, 'and score:', afterWin1.lv[1].best);
 
 console.log('\n--- 3. Testing Replay: Best score and stars never decrease ---');
-const prevBest = afterWin1.lv[1].best;
-const prevStars = afterWin1.lv[1].stars;
-// Simulate winning level 1 with a lower score/star in storage update
-const currentCamp = JSON.parse(env1.storage['csa_camp']);
-// Ensure math max works as expected
-const updatedBest = Math.max(prevBest, prevBest - 20);
-const updatedStars = Math.max(prevStars, 1);
-if (updatedBest !== prevBest || updatedStars !== prevStars) throw new Error('Replay decreased score or stars!');
+// Seed a profile where Level 1 was previously completed with high score (150) and 3 stars
+const envReplay = createEnv({
+  csa_camp: JSON.stringify({ v: 1, unlocked: 2, lv: { 1: { best: 150, stars: 3 } } })
+});
+// Replay Level 1 with autoplay; Level 1 autoplay achieves score 80 and 1 star (lower than 150 and 3 stars)
+const replayResult = envReplay.sandbox.window.__csa.autoplay(1);
+if (!replayResult.won) throw new Error('Replay failed to complete level 1');
+if (replayResult.score >= 150) throw new Error('Expected replay score (' + replayResult.score + ') to be lower than saved best (150)');
+const afterReplay = JSON.parse(envReplay.storage['csa_camp']);
+console.log('Replay result score:', replayResult.score, 'Saved camp state:', afterReplay.lv[1]);
+if (afterReplay.lv[1].best !== 150) {
+  throw new Error('Replay decreased best score! Expected 150, got ' + afterReplay.lv[1].best);
+}
+if (afterReplay.lv[1].stars !== 3) {
+  throw new Error('Replay decreased stars! Expected 3, got ' + afterReplay.lv[1].stars);
+}
 console.log('PASS: Replay preserves best score and stars');
 
 console.log('\n--- 4. Testing Practice Mode: Wins do NOT save progress ---');
@@ -146,11 +173,33 @@ if (afterPracWin.unlocked !== 3 || afterPracWin.lv[3]) throw new Error('Practice
 console.log('PASS: Practice mode win saved nothing to campaign storage');
 
 console.log('\n--- 5. Testing Corrupt Storage Recovery ---');
+// Test 5a: Bad schema / non-numeric types
 const envCorrupt = createEnv({
   csa_camp: '{"unlocked": "garbage", "lv": "invalid"}'
 });
-// Verify sanitizeCamp recovered safely
-console.log('PASS: Corrupt storage recovered safely without throwing');
+const campRecovered = envCorrupt.sandbox.window.__csa.getCampaign();
+if (campRecovered.unlocked !== 1) throw new Error('Expected corrupt unlocked to reset to 1, got: ' + campRecovered.unlocked);
+if (!campRecovered.lv || typeof campRecovered.lv !== 'object' || Object.keys(campRecovered.lv).length !== 0) {
+  throw new Error('Expected corrupt lv to reset to empty object, got: ' + JSON.stringify(campRecovered.lv));
+}
+
+// Test 5b: Malformed / unparseable JSON string
+const envInvalidJson = createEnv({
+  csa_camp: '{invalid:json:syntax-error'
+});
+const campFromInvalidJson = envInvalidJson.sandbox.window.__csa.getCampaign();
+if (campFromInvalidJson.unlocked !== 1) throw new Error('Expected invalid JSON to reset unlocked to 1, got: ' + campFromInvalidJson.unlocked);
+if (!campFromInvalidJson.lv || Object.keys(campFromInvalidJson.lv).length !== 0) {
+  throw new Error('Expected invalid JSON to reset lv to empty object');
+}
+
+// Test 5c: Verify game can play and successfully save new progress after recovering
+envCorrupt.sandbox.window.__csa.autoplay(1);
+const campAfterCorruptWin = JSON.parse(envCorrupt.storage['csa_camp']);
+if (campAfterCorruptWin.unlocked !== 2 || !campAfterCorruptWin.lv[1]) {
+  throw new Error('Failed to save progress after corruption recovery');
+}
+console.log('PASS: Corrupt storage resets to unlocked=1 with empty lv and successfully recovers');
 
 console.log('\n--- 6. Testing Dev Hook unlockAll ---');
 env1.sandbox.window.__csa.unlockAll();
