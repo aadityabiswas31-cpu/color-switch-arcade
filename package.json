@@ -8,7 +8,8 @@
     "validate": "node tools/validate-levels.js",
     "test": "node tests/test-phase5.js && node tests/test-phase6.js && node tests/test-campaign.js",
     "test:browser": "node tests/browser-smoke.js",
-    "test:all": "npm run validate && npm run test && npm run test:browser"
+    "test:verify": "node tests/final-verification.js",
+    "test:all": "npm run validate && npm run test && npm run test:browser && npm run test:verify"
   },
   "devDependencies": {
     "playwright": "^1.64.1"

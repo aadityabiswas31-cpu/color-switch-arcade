@@ -191,7 +191,10 @@ npm test
 # Run real-browser Playwright smoke test
 npm run test:browser
 
-# Run all test suites (validator + headless + Playwright)
+# Run real-browser multi-viewport matrix & playthrough verification
+npm run test:verify
+
+# Run all test suites (validator + headless + smoke + verification)
 npm run test:all
 ```
 
