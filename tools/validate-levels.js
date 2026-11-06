@@ -42,12 +42,63 @@ function hit(o, by, t, col, e) {
   const dy = by - o.y, r = BR * (e ? .65 : .78), s = o.dir;
   switch (o.k) {
     case 'r': case 'rH': case 'rO': return ringHit(dy, 118, o.ph + s * o.a[0] * t, PAT[o.k], col, e, r);
+    case 'dR': return ringHit(dy, 120.3, o.ph + s * o.a[0] * t, PAT.r, col, e, r);
+    case 'dS': {
+      const R = 85.06, rot = o.ph + s * o.a[0] * t;
+      if (Math.abs(dy) > R * 1.42 + 25 || Math.abs(dy) < (e ? 44 : 36)) return false;
+      const hw = (e ? 6 : 8) + r; let danger = false, near = false;
+      for (let k = 0; k < 4; k++) {
+        const a1 = rot + k * QT, a2 = rot + (k + 1) * QT, x1 = R * Math.cos(a1), y1 = R * Math.sin(a1),
+          x2 = R * Math.cos(a2), y2 = R * Math.sin(a2), dx = x2 - x1, dd = y2 - y1, l2 = dx * dx + dd * dd;
+        const u = Math.max(0, Math.min(1, ((0 - x1) * dx + (dy - y1) * dd) / l2));
+        const dist = Math.hypot(x1 + u * dx, dy - (y1 + u * dd));
+        if (k === col) { if (dist < hw + (e ? 16 : 10)) near = true; } else if (dist < hw) danger = true;
+      }
+      return near ? false : danger;
+    }
+    case 'dT': case 'sT': {
+      const R = (o.k === 'dT' ? 151.99 : 150.38), inR = (o.k === 'dT' ? 76.0 : 75.19), rot = o.ph + s * o.a[0] * t;
+      if (Math.abs(dy) > R + 25 || Math.abs(dy) < (e ? 38 : 30)) return false;
+      const hw = (e ? 6 : 8) + r; let danger = false, near = false;
+      const cosA = Math.cos(rot), sinA = Math.sin(rot);
+      const v0 = { x: -R * sinA, y: -R * cosA };
+      const v1 = { x: (R * 0.866) * cosA - inR * sinA, y: (R * 0.866) * sinA + inR * cosA };
+      const v2 = { x: (-R * 0.866) * cosA - inR * sinA, y: (-R * 0.866) * sinA + inR * cosA };
+      const verts = [v0, v1, v2];
+      for (let k = 0; k < 3; k++) {
+        const p1 = verts[k], p2 = verts[(k + 1) % 3];
+        const dx = p2.x - p1.x, dd = p2.y - p1.y, l2 = dx * dx + dd * dd;
+        const u = Math.max(0, Math.min(1, ((0 - p1.x) * dx + (dy - p1.y) * dd) / l2));
+        const dist = Math.hypot(p1.x + u * dx, dy - (p1.y + u * dd));
+        if (k === 0) { if (dist < hw + (e ? 16 : 10)) near = true; } else if (dist < hw) danger = true;
+      }
+      return near ? false : danger;
+    }
+    case 'sH': {
+      const R = 119.11, rot = o.ph + s * o.a[0] * t;
+      if (Math.abs(dy) > R + 25 || Math.abs(dy) < (e ? 52 : 46)) return false;
+      const hw = (e ? 6 : 8) + r; let danger = false, near = false;
+      const hexCols = [1, 2, 0, 3, 1, 3];
+      const verts = [];
+      for (let k = 0; k < 6; k++) {
+        const a = rot - Math.PI * 2 / 3 + k * (Math.PI / 3);
+        verts.push({ x: R * Math.cos(a), y: R * Math.sin(a) });
+      }
+      for (let k = 0; k < 6; k++) {
+        const p1 = verts[k], p2 = verts[(k + 1) % 6];
+        const dx = p2.x - p1.x, dd = p2.y - p1.y, l2 = dx * dx + dd * dd;
+        const u = Math.max(0, Math.min(1, ((0 - p1.x) * dx + (dy - p1.y) * dd) / l2));
+        const dist = Math.hypot(p1.x + u * dx, dy - (p1.y + u * dd));
+        if (hexCols[k] === col) { if (dist < hw + (e ? 16 : 10)) near = true; } else if (dist < hw) danger = true;
+      }
+      return near ? false : danger;
+    }
     case 'p': return ringHit(dy, 104 + 16 * Math.sin(TAU * t / o.a[1] + o.ph), o.ph + s * o.a[0] * t, PAT.r, col, e, r);
     case 'c': {
       const rot = o.ph + s * o.a[0] * t, hw = (e ? 5 : 6.5) + r * .7;
       for (let k = 0; k < 4; k++) {
         const a = rot + k * QT, tt = dy * Math.sin(a), sv = -dy * Math.cos(a);
-        if (tt > 40 - r && tt < 115 + r && Math.abs(sv) < hw && k !== col) return true;
+        if (tt > 43.5 - r && tt < 112.5 + r && Math.abs(sv) < hw && k !== col) return true;
       }
       return false;
     }
@@ -141,7 +192,7 @@ function lint(lv) {
     if (o.k === 'w' && o.a[0] > 300) errs.push('swing peak speed > 300 px/s at #' + (i + 1));
     if (o.k === 'o' && (o.a[1] < 4 || o.a[1] > 6)) errs.push('orbit count must be 4-6 at #' + (i + 1));
     if (o.k === 'o' && o.a[1] === 6 && o.a[0] > 2.5) errs.push('6-orb orbit faster than 2.5 rad/s at #' + (i + 1));
-    if (['r', 'rH', 'rO', 'c', 'd', 'p', 'o'].includes(o.k) && o.a[0] > 3.2 * lv.ramp) errs.push('rotation > 3.2 rad/s at #' + (i + 1));
+    if (['r', 'rH', 'rO', 'c', 'd', 'p', 'o', 'dR', 'dS', 'dT', 'sT', 'sH'].includes(o.k) && o.a[0] > 3.2 * lv.ramp) errs.push('rotation > 3.2 rad/s at #' + (i + 1));
     if (o.k === 'g' && o.a[0] > 300) errs.push('gate faster than 300 px/s at #' + (i + 1));
   });
   return errs;

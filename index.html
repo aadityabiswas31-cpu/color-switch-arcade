@@ -1489,7 +1489,1033 @@
         }
       };
 
-      const W = 360, H = 640, BR = 9.5, STEPPX = 60, MOVET = .21, STEP = 1 / 120, TAU = Math.PI * 2, QT = Math.PI / 2;
+      const W = 360, H = 640, STEP = 1 / 120, TAU = Math.PI * 2, QT = Math.PI / 2;
+      const norm = a => ((a % TAU) + TAU) % TAU;
+
+      // =========================================================================
+      // PHYSICS_CONFIG (Reference design units at REFERENCE_HEIGHT = 800px)
+      // =========================================================================
+      const PHYSICS_CONFIG = {
+        GRAVITY: 1400,        // Downward gravitational acceleration (px/s^2) - recommended moderate range: 1200 to 1500
+        JUMP_VELOCITY: -450,  // Upward tap impulse velocity (px/s, negative indicates upward movement)
+        MAX_FALL_SPEED: 700   // Maximum terminal downward fall speed clamp (px/s)
+      };
+
+      const REFERENCE_HEIGHT = 800;           // Reference game-area height in px for proportional screen-size scaling
+      const SCALE_PHYSICS_WITH_SCREEN = true; // Toggle proportional screen-size scaling (true/false)
+
+      // Direct backward-compatibility / convenience accessors
+      const GRAVITY = PHYSICS_CONFIG.GRAVITY;
+      const JUMP_VELOCITY = PHYSICS_CONFIG.JUMP_VELOCITY;
+      const MAX_FALL_SPEED = PHYSICS_CONFIG.MAX_FALL_SPEED;
+      const MAX_RISE_SPEED = Math.abs(PHYSICS_CONFIG.JUMP_VELOCITY);
+      const BALL_RADIUS = 9.5;       // Ball visual and circular collider radius (px)
+      const BALL_DIAMETER = BALL_RADIUS * 2; // 19px
+      const MAX_DT = 1 / 30;         // Max delta-time clamp (s) to prevent physics jumps on lag
+      const BR = BALL_RADIUS;        // Compatibility alias for obstacle collision routines
+
+      // =========================================================================
+      // BALL DESTRUCTION & PARTICLE DISPERSION CONFIGURATION
+      // =========================================================================
+      const DESTROY_DURATION = 0.95;              // Total destruction & dispersion animation duration in seconds (~950 ms)
+      const DESTROY_MAX_PARTICLES = 80;           // Hard safety cap on total particle count
+      const DESTROY_SHARD_COUNT = 10;             // Large perimeter shards representing fractured ball crust (8 - 10 pieces)
+      const DESTROY_CHUNK_COUNT = 14;             // Medium interior chunks representing ball core (10 - 14 pieces)
+      const DESTROY_DUST_COUNT = 24;              // Fine dispersing sparkles & debris (20 - 24 particles)
+      const DESTROY_PARTICLE_COUNT = DESTROY_SHARD_COUNT + DESTROY_CHUNK_COUNT + DESTROY_DUST_COUNT; // Total: 48 particles
+
+      // Speed ranges per layer (px/s, scaled relative to BALL_RADIUS for wide 1.5x-2x dispersion)
+      const DESTROY_SHARD_MIN_SPEED = BALL_RADIUS * 44; // ~418 px/s
+      const DESTROY_SHARD_MAX_SPEED = BALL_RADIUS * 96; // ~912 px/s
+      const DESTROY_CHUNK_MIN_SPEED = BALL_RADIUS * 30; // ~285 px/s
+      const DESTROY_CHUNK_MAX_SPEED = BALL_RADIUS * 68; // ~646 px/s
+      const DESTROY_DUST_MIN_SPEED = BALL_RADIUS * 48;  // ~456 px/s
+      const DESTROY_DUST_MAX_SPEED = BALL_RADIUS * 115; // ~1092 px/s
+      const DESTROY_MIN_SPEED = DESTROY_CHUNK_MIN_SPEED; // Fallback / compatibility
+      const DESTROY_MAX_SPEED = DESTROY_DUST_MAX_SPEED;  // Fallback / compatibility
+      const DESTROY_SPEED_SKEW = 0.25;                  // Portion of pieces (~25%) given extra-fast outward impulse
+
+      // Size ranges per layer (fraction of BALL_RADIUS, ~1.6x-2x larger)
+      const DESTROY_SHARD_MIN_SIZE = 0.58;        // Shards: ~5.5px radius (up to ~12.8px radius)
+      const DESTROY_SHARD_MAX_SIZE = 1.35;        // Shards: ~12.8px radius (visibly large pieces of ball)
+      const DESTROY_CHUNK_MIN_SIZE = 0.34;        // Chunks: ~3.2px radius (up to ~7.0px radius)
+      const DESTROY_CHUNK_MAX_SIZE = 0.74;        // Chunks: ~7.0px radius (substantial core chunks)
+      const DESTROY_DUST_MIN_SIZE = 0.09;         // Dust: ~0.85px radius (kept small for contrast)
+      const DESTROY_DUST_MAX_SIZE = 0.20;         // Dust: ~1.9px radius
+      const DESTROY_PARTICLE_MIN_SIZE = DESTROY_DUST_MIN_SIZE;
+      const DESTROY_PARTICLE_MAX_SIZE = DESTROY_SHARD_MAX_SIZE;
+      const DESTROY_SIZE_HOLD = 0.40;             // Fraction of lifetime pieces hold full size before shrinking
+
+      // Dynamics, Dispersion Drag & Rotation
+      const DESTROY_DRAG = 0.952;                 // Smooth coasting dispersion drag per 60fps frame (Math.pow(DESTROY_DRAG, dt * 60))
+      const DESTROY_GRAVITY = 85;                 // Gentle downward drift on dispersed debris (px/s^2)
+      const DESTROY_SPIN_MIN = 4.0;               // Shard minimum angular velocity (rad/s)
+      const DESTROY_SPIN_MAX = 14.0;              // Shard maximum angular velocity (rad/s)
+      const DESTROY_SPIN_RANGE = DESTROY_SPIN_MAX - DESTROY_SPIN_MIN; // Angular velocity range for tumbling shards
+      const DESTROY_ANGLE_JITTER = 0.95;          // Angular jitter offset multiplier for organic scatter
+
+      // Shockwave & Impact Flash (Enlarged ~1.3x)
+      const DESTROY_IMPACT_FLASH = true;          // Expanding shockwave ring & flash disc
+      const DESTROY_FLASH_DURATION = 0.32;        // Flash & shockwave duration in seconds (~320 ms)
+      const DESTROY_SHOCKWAVE_MAX_RADIUS = BALL_RADIUS * 6.8; // Expanding ring max radius (~65px)
+      const DESTROY_FLASH_MAX_RADIUS = BALL_RADIUS * 4.8;     // Soft flash disc max radius (~46px)
+
+      // Feature Flags
+      const DESTROY_HIT_STOP = true;              // Brief freeze-frame before burst expands (~50ms)
+      const DESTROY_HIT_STOP_DURATION = 0.05;     // Hit-stop duration in seconds
+      const DESTROY_STREAKS = true;               // Elongate fast dust/sparks along velocity vector
+      const DESTROY_TRAILS = true;                // Fading afterimage trails on larger shards
+
+      // =========================================================================
+      // ROTATING CROSS OBSTACLE CONFIGURATION (cross / c)
+      // =========================================================================
+      const DEBUG_CROSS_COLLISION = false; // When true, outlines collision capsule shapes and MIN_GAP for verification
+      const DEBUG_CROSS_CENTER = false;    // When true, draws central clearance circle and reports innerOffset vs MIN_CENTER_GAP
+      const CENTER_CLEARANCE_MARGIN = 1.6 * BALL_RADIUS; // ~15.2px free space beyond ball radius from pivot to arm tip
+      const MIN_CENTER_GAP = BALL_RADIUS + CENTER_CLEARANCE_MARGIN; // ~24.7px (2.6 * BALL_RADIUS) minimum allowed distance from pivot to inner cap tip
+      const CLEARANCE_MARGIN = 0.6 * BALL_RADIUS; // ~5.7px extra safety space beyond ball radius on each side
+      const MIN_GAP = BALL_DIAMETER + 2 * CLEARANCE_MARGIN; // ~30.4px (3.2 * BALL_RADIUS) minimum required free opening between adjacent arms
+
+      /**
+       * Computes the geometric parameters of the 4-arm rotating cross obstacle.
+       * Derived strictly from ballRadius and scale so that both the central opening
+       * around the pivot (innerOffset >= MIN_CENTER_GAP) and the adjacent arm openings
+       * (gapWidth >= MIN_GAP) guarantee generous clearance across all devices.
+       *
+       * @param {number} ballRadius - Ball collision radius (default: BALL_RADIUS = 9.5)
+       * @param {number} scale - Geometric scale factor (default: 1.0)
+       * @param {boolean} isEasy - Whether easy mode is active (for slightly thinner arms)
+       * @returns {{ innerOffset: number, outerRadius: number, armLength: number, armThickness: number, halfThickness: number, gapWidth: number, segmentLength: number }}
+       */
+      // Clearance margins & boost constants for Four Separate Bars (Rotating Cross A)
+      const BAR_LENGTH_BOOST = 1.40;         // Length boost for Four Separate Bars
+      const BAR_THICKNESS_BOOST = 1.25;      // Thickness boost for Four Separate Bars
+      const CENTER_CLEARANCE_MARGIN_R = 1.4; // Center clearance margin from pivot to inner tip (s >= R + 1.4R = 2.4R)
+
+      /**
+       * Dedicated geometry builder for Rotating Cross Obstacle (Obstacle A: Four Separate Rounded Bars).
+       * Four detached, rounded-end bars arranged as radial spokes around an empty center, 90 degrees apart.
+       *
+       * @param {number} ballRadius - Ball collision radius (default: BALL_RADIUS = 9.5)
+       * @param {number} scale - Geometric scale factor (default: 1.0)
+       * @param {boolean} isEasy - Whether easy mode is active (for slightly thinner arms)
+       * @returns {{ innerOffset: number, outerRadius: number, armLength: number, barLength: number, armThickness: number, halfThickness: number, gapWidth: number, segmentLength: number, maxReach: number, reach: number }}
+       */
+      function computeCrossGeometry(ballRadius = BALL_RADIUS, scale = 1, isEasy = false) {
+        const r = ballRadius * scale;
+        const d = 2 * r;
+        const centerMargin = CENTER_CLEARANCE_MARGIN_R * r; // ~13.3px at scale 1 (1.4 * r)
+        const minCenterGap = r + centerMargin; // 2.4 * r (~22.8px at reference scale)
+        const margin = 0.6 * r;
+        const minGap = d + 2 * margin; // 3.2 * r (~30.4px at reference scale)
+
+        // Arm thickness boosted by BAR_THICKNESS_BOOST (1.25): 15px standard, 13.75px easy
+        const baseThickness = (isEasy ? 11 : 12) * scale;
+        const armThickness = baseThickness * BAR_THICKNESS_BOOST;
+        const halfThickness = armThickness / 2;
+
+        // Inner arm tip distance s from pivot:
+        // 1. Center opening requirement: s >= minCenterGap (~22.8px).
+        // 2. Adjacent arm tip gap requirement: s * sqrt(2) - armThickness >= minGap (3.2 * r)
+        //    => s >= (minGap + armThickness) / sqrt(2)
+        const minRequiredOffsetForGap = (minGap + armThickness) / Math.SQRT2;
+        // Keep center gap at least as large as it was (36px * scale), extending bars OUTWARD only:
+        const innerOffset = Math.max(minCenterGap, minRequiredOffsetForGap, 36 * scale);
+
+        // Base bar length was 60px (from inner tip 36px to outer tip 96px).
+        // Extended outward by BAR_LENGTH_BOOST (1.4) => 84px * scale:
+        const baseBarLength = 60 * scale;
+        const boostedBarLength = baseBarLength * BAR_LENGTH_BOOST; // 84px * scale
+        const outerRadius = innerOffset + boostedBarLength; // 36 + 84 = 120px * scale
+
+        // Capsule center segment runs from (innerOffset + halfThickness) to (outerRadius - halfThickness)
+        const segmentLength = outerRadius - innerOffset - 2 * halfThickness; // 84 - 15 = 69px
+        const armLength = segmentLength;
+
+        // Surface-to-surface gap width between adjacent arm inner tips:
+        const gapWidth = Math.SQRT2 * innerOffset - armThickness; // ~35.91px >= 3.2R
+
+        if (DEBUG_CROSS_CENTER || DEBUG_CROSS_COLLISION) {
+          if (innerOffset < minCenterGap) {
+            console.warn(`[computeCrossGeometry] innerOffset (${innerOffset.toFixed(2)}px) is below MIN_CENTER_GAP (${minCenterGap.toFixed(2)}px)!`);
+          }
+          if (gapWidth < minGap) {
+            console.warn(`[computeCrossGeometry] Gap width (${gapWidth.toFixed(2)}px) is below MIN_GAP (${minGap.toFixed(2)}px)!`);
+          }
+        }
+
+        return {
+          innerOffset,
+          outerRadius,
+          armLength,
+          barLength: boostedBarLength,
+          armThickness,
+          halfThickness,
+          gapWidth,
+          segmentLength,
+          maxReach: outerRadius,
+          reach: outerRadius
+        };
+      }
+
+      // =========================================================================
+      // ROTATING SQUARE / DIAMOND OBSTACLE CONFIGURATION (diamond / d / square)
+      // =========================================================================
+      const DEBUG_SQUARE_GAP = false; // When true, renders inscribed innerHalf circle, side collision capsules, and clearance metrics
+      const DEBUG_SQUARE_COLLISION = false; // When true, outlines side collision shapes, highlights contacts, and logs match info
+      const CLEARANCE_MARGIN_SQUARE = 0.8 * BALL_RADIUS; // ~7.6px free space beyond ball radius on each side
+      const MIN_INNER_HALF_SQUARE = BALL_RADIUS + CLEARANCE_MARGIN_SQUARE; // ~17.1px (1.8 * BALL_RADIUS) minimum allowed inner opening half-width
+      const CORNER_GRACE = 0.08 * BALL_RADIUS; // ~0.76px tolerance for corner/junction grazing
+
+      /**
+       * Computes the geometric dimensions and clearances of the Rotating Square (Diamond) obstacle.
+       * Derived from the ball radius and screen scale so that the interior opening guarantees generous
+       * clearance (d - h >= MIN_INNER_HALF) across all devices and screen sizes.
+       *
+       * @param {number} ballRadius - Ball collision radius (default: BALL_RADIUS = 9.5)
+       * @param {number} scale - Geometric scale factor (default: 1.0)
+       * @param {boolean} isEasy - Whether easy mode is active (for 12px vs 14px thickness)
+       * @returns {{ sideOffset: number, sideLength: number, sideThickness: number, innerHalf: number, halfThickness: number, cornerDistance: number, maxReach: number }}
+       */
+      function computeSquareGeometry(ballRadius = BALL_RADIUS, scale = 1, isEasy = false) {
+        const r = ballRadius * scale;
+        const clearanceMargin = 0.8 * r; // ~7.6px free space beyond ball radius on each side
+        const minInnerHalf = r + clearanceMargin; // 1.8 * r (~17.1px floor at reference scale)
+
+        const sideThickness = (isEasy ? 12 : 14) * scale;
+        const halfThickness = sideThickness / 2;
+
+        // Enlarged side offset d: distance from center (0, 0) to side centerline.
+        // Original d was 106 / sqrt(2) ~= 74.95px (innerHalf ~= 67.95px).
+        // Enlarged to 88px (innerHalf = 81px std / 82px easy), expanding the interior opening by ~19%.
+        // Guarantees d - halfThickness >= minInnerHalf at all screen sizes.
+        // Responsive screen fit: maximum reach to corners is cornerDistance + halfThickness = d * sqrt(2) + halfThickness ~= 131.5px.
+        // Within game area W = 360px, center-to-edge is 180px, leaving 48.5px lateral screen margin.
+        const targetOffset = 88 * scale;
+        const sideOffset = Math.max(minInnerHalf + halfThickness, targetOffset);
+        const innerHalf = sideOffset - halfThickness;
+        const sideLength = 2 * sideOffset;
+        const cornerDistance = sideOffset * Math.SQRT2;
+        const maxReach = cornerDistance + halfThickness;
+
+        if (DEBUG_SQUARE_GAP) {
+          if (innerHalf < minInnerHalf) {
+            console.warn(`[computeSquareGeometry] innerHalf (${innerHalf.toFixed(2)}px) is below MIN_INNER_HALF (${minInnerHalf.toFixed(2)}px)!`);
+          }
+        }
+
+        return {
+          sideOffset,
+          sideLength,
+          sideThickness,
+          innerHalf,
+          halfThickness,
+          cornerDistance,
+          maxReach
+        };
+      }
+
+      /**
+       * Returns the geometric parameters and segments for the 4 sides of the Rotating Square (Diamond) obstacle.
+       * Serves as the single authoritative source of truth for both rendering and collision detection.
+       *
+       * @param {Object} o - Obstacle instance (requires o.rot, o.R, optional o.cols, o.scale)
+       * @param {boolean} isEasy - Whether easy mode is active (adjusts stroke thickness)
+       * @returns {Array<Object>} 4 side objects with start/end vertices, color, length, thickness, and axes
+       */
+      function getSquareSides(o, isEasy = false) {
+        const scale = o.scale || 1;
+        const geom = computeSquareGeometry(BALL_RADIUS, scale, isEasy);
+        const dsize = geom.cornerDistance;
+        const thickness = geom.sideThickness;
+        const halfThickness = geom.halfThickness;
+        const a = norm(o.rot || 0);
+        const cosA = Math.cos(a), sinA = Math.sin(a);
+
+        // Base unrotated diamond/square vertices: Top, Right, Bottom, Left
+        const basePts = [
+          { x: 0, y: -dsize }, // Vertex 0: Top
+          { x: dsize, y: 0 },  // Vertex 1: Right
+          { x: 0, y: dsize },  // Vertex 2: Bottom
+          { x: -dsize, y: 0 }  // Vertex 3: Left
+        ];
+
+        const rotPts = basePts.map(p => ({
+          x: p.x * cosA - p.y * sinA,
+          y: p.x * sinA + p.y * cosA
+        }));
+
+        const sides = [];
+        for (let i = 0; i < 4; i++) {
+          const p1 = rotPts[i];
+          const p2 = rotPts[(i + 1) % 4];
+          const vx = p2.x - p1.x;
+          const vy = p2.y - p1.y;
+          const len = Math.hypot(vx, vy);
+          const ux = vx / len;
+          const uy = vy / len;
+          const col = (o.cols && o.cols[i] !== undefined) ? o.cols[i] : i;
+
+          sides.push({
+            index: i,
+            col: col,
+            p1: { x: p1.x, y: p1.y },
+            p2: { x: p2.x, y: p2.y },
+            center: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 },
+            length: len,
+            thickness: thickness,
+            halfThickness: halfThickness,
+            axis: { x: ux, y: uy },
+            normal: { x: uy, y: -ux }
+          });
+        }
+        return sides;
+      }
+
+      // =========================================================================
+      // 5 NEW OBSTACLES: GEOMETRY, COLLISION & RENDERING HELPERS
+      // =========================================================================
+      const DEBUG_NEW_OBSTACLES = false; // When true, renders collision debug shapes & metrics (zero cost when false)
+      const MIN_INNER_CLEARANCE_R = 1.8; // Guaranteed minimum interior clearance radius for ball hover (1.8 * BALL_RADIUS)
+      const MAX_DOT_NEIGHBOR_GAP_R = 1.4; // Maximum allowed gap between neighbor dots (1.4 * BALL_RADIUS < 2*BALL_RADIUS)
+
+      // Global boost constants for Obstacles B and C (Solid & Dotted Triangles)
+      const OBSTACLE_SIZE_BOOST = 1.25;      // Extra overall size multiplier applied on top of current reach (126px * 1.25 = 157.5px)
+      const INNER_CLEARANCE_MARGIN_R = 1.4;  // Raised inner clearance margin (1.4R)
+      const MIN_INNER_HALF = (1.0 + INNER_CLEARANCE_MARGIN_R) * BALL_RADIUS; // Minimum inner free radius >= 2.4R (~22.8px)
+
+      // Reference Circular Ring Obstacle dimensions (measured in units of BALL_RADIUS R = 9.5px)
+      // Ring center R = 118px (~12.42R), stroke thickness = 16px (~1.68R), half-thickness h = 8px (~0.84R)
+      const RING_OUTER_R_VAL = 126.0; // 118 + 8 = 126px outer bounding reach
+      const RING_THICKNESS_VAL = 16.0; // standard mode bar thickness (1.684R)
+      const RING_INNER_R_VAL = 110.0; // 118 - 8 = 110px inner cavity radius (11.579R)
+      const RING_OUTER_R = RING_OUTER_R_VAL / BALL_RADIUS; // ~13.2632 R
+      const RING_THICKNESS = RING_THICKNESS_VAL / BALL_RADIUS; // ~1.6842 R
+      const RING_INNER_R = RING_INNER_R_VAL / BALL_RADIUS; // ~11.5789 R
+
+      // Target reach for all 5 new obstacle types (scaled to match circular ring footprint within ±5%, triangles boosted by OBSTACLE_SIZE_BOOST)
+      const NEW_OBSTACLE_TARGET_REACH = RING_OUTER_R; // Default to Circular Ring outer reach in units of R
+      const NEW_OBSTACLE_SCALE_BY_TYPE = {
+        dotRing: 1.0,
+        dotSquare: 1.0,
+        dotTriangle: OBSTACLE_SIZE_BOOST,    // 1.25x reach: 157.5px (scaled up with added dots)
+        solidTriangle: OBSTACLE_SIZE_BOOST,  // 1.25x reach: 157.5px (scaled up with wider bars)
+        solidHexagon: 1.0
+      };
+
+      /**
+       * 1. Dotted Circle Ring Geometry
+       * 32 dots forming a circle (radius ~12.66R), 4 equal arcs of 8 dots (one palette color per arc)
+       */
+      function computeDotRingGeometry(ballRadius = BALL_RADIUS, scale = 1.0) {
+        const R = ballRadius * scale;
+        const targetReach = NEW_OBSTACLE_TARGET_REACH * (NEW_OBSTACLE_SCALE_BY_TYPE.dotRing || 1.0) * R;
+        const dotRadius = 0.60 * R;         // ~5.70px
+        const ringRadius = targetReach - dotRadius; // ~120.30px at scale 1 (~12.66R)
+        // Recompute dot count from perimeter / spacing (~22.38px original spacing)
+        // 2 * PI * ringRadius / 22.38 ~= 33.77 -> round to multiple of 4 = 32 dots (8 dots per color)
+        const dotsPerArc = 8;
+        const dotCount = 32;                // 8 dots per color * 4 colors
+        const arcCount = 4;
+        const innerClearance = ringRadius - dotRadius; // ~114.60px (~12.06R) >= RING_INNER_R & >= 1.8R
+        const arcStep = TAU / dotCount;
+        const circumDist = ringRadius * arcStep; // ~23.62px (~2.49R)
+        const neighborGap = circumDist - dotRadius * 2; // ~12.22px = 1.286R <= 1.4R
+        const maxReach = ringRadius + dotRadius; // ~126.0px (matches RING_OUTER_R)
+        return {
+          kind: 'dotRing',
+          ringRadius,
+          dotRadius,
+          dotCount,
+          dotsPerArc,
+          arcCount,
+          innerClearance,
+          neighborGap,
+          circumDist,
+          maxReach,
+          reach: maxReach
+        };
+      }
+
+      function getDotRingDots(o, ballRadius = BALL_RADIUS) {
+        const geom = computeDotRingGeometry(ballRadius, o.scale || 1.0);
+        const rot = norm(o.rot || 0);
+        const cols = o.cols || [0, 1, 2, 3];
+        const dots = [];
+        for (let i = 0; i < geom.dotCount; i++) {
+          const ang = norm(rot + (i * TAU) / geom.dotCount);
+          const x = geom.ringRadius * Math.cos(ang);
+          const y = geom.ringRadius * Math.sin(ang);
+          const colIdx = cols[Math.floor(i / geom.dotsPerArc) % cols.length];
+          dots.push({ x, y, r: geom.dotRadius, col: colIdx, ang, index: i });
+        }
+        return { geom, dots };
+      }
+
+      /**
+       * 2. Dotted Square Geometry
+       * 36 dots total (9 per side, 4 colors), continuous pinwheel around square perimeter
+       */
+      function computeDotSquareGeometry(ballRadius = BALL_RADIUS, scale = 1.0) {
+        const R = ballRadius * scale;
+        const targetReach = NEW_OBSTACLE_TARGET_REACH * (NEW_OBSTACLE_SCALE_BY_TYPE.dotSquare || 1.0) * R;
+        const dotRadius = 0.60 * R;         // ~5.70px
+        // reach = (side / sqrt(2)) + dotRadius => side = (reach - dotRadius) * sqrt(2)
+        const sideLength = (targetReach - dotRadius) * Math.SQRT2; // ~170.13px (~17.91R)
+        const halfSide = sideLength / 2;    // ~85.06px
+        // 9 dots per side: total 36 dots, continuous pinwheel
+        const dotsPerSide = 9;
+        const totalDots = 36;
+        const step = sideLength / dotsPerSide; // ~18.90px (~1.99R)
+        const neighborGap = step - dotRadius * 2; // ~7.50px = 0.79R <= 1.4R
+        const innerClearance = halfSide - dotRadius; // ~79.36px (~8.35R) >= 1.8R
+        const maxReach = Math.hypot(halfSide, halfSide) + dotRadius; // ~126.0px (matches RING_OUTER_R)
+        return {
+          kind: 'dotSquare',
+          sideLength,
+          halfSide,
+          dotRadius,
+          dotsPerSide,
+          totalDots,
+          step,
+          neighborGap,
+          innerClearance,
+          maxReach,
+          reach: maxReach
+        };
+      }
+
+      function getDotSquareDots(o, ballRadius = BALL_RADIUS) {
+        const geom = computeDotSquareGeometry(ballRadius, o.scale || 1.0);
+        const rot = norm(o.rot || 0);
+        const cosA = Math.cos(rot), sinA = Math.sin(rot);
+        const cols = o.cols || [0, 1, 2, 3];
+        const d = geom.halfSide;
+        const step = geom.step;
+        const dots = [];
+
+        // 4 pinwheel sides:
+        // Side 0 (top): from (-d, -d) heading +x to (d - step, -d)
+        // Side 1 (right): from (d, -d) heading +y to (d, d - step)
+        // Side 2 (bottom): from (d, d) heading -x to (-d + step, d)
+        // Side 3 (left): from (-d, d) heading -y to (-d, -d + step)
+        for (let side = 0; side < 4; side++) {
+          const colIdx = cols[side % cols.length];
+          for (let j = 0; j < geom.dotsPerSide; j++) {
+            let lx = 0, ly = 0;
+            if (side === 0) {
+              lx = -d + j * step;
+              ly = -d;
+            } else if (side === 1) {
+              lx = d;
+              ly = -d + j * step;
+            } else if (side === 2) {
+              lx = d - j * step;
+              ly = d;
+            } else {
+              lx = -d;
+              ly = d - j * step;
+            }
+            const gx = lx * cosA - ly * sinA;
+            const gy = lx * sinA + ly * cosA;
+            dots.push({ x: gx, y: gy, lx, ly, r: geom.dotRadius, col: colIdx, side, index: side * geom.dotsPerSide + j });
+          }
+        }
+        return { geom, dots };
+      }
+
+      /**
+       * 3. Dotted Triangle Geometry (Obstacle C)
+       * Equilateral triangle outline, scaled by OBSTACLE_SIZE_BOOST (1.25x), 42 dots total (14 per side, 3 colors)
+       */
+      function computeDotTriangleGeometry(ballRadius = BALL_RADIUS, scale = 1.0, cols = [0, 1, 2]) {
+        const R = ballRadius * scale;
+        const targetReach = NEW_OBSTACLE_TARGET_REACH * (NEW_OBSTACLE_SCALE_BY_TYPE.dotTriangle || 1.0) * R; // ~157.50px
+        const dotRadius = 0.58 * R;         // ~5.51px (same dot radius preserved)
+        // reach = (side / sqrt(3)) + dotRadius => side = (reach - dotRadius) * sqrt(3)
+        const sideLength = (targetReach - dotRadius) * Math.sqrt(3); // ~263.25px (~27.71R)
+        const circumRadius = sideLength / Math.sqrt(3); // ~151.99px (~16.00R)
+        const inRadius = sideLength / (2 * Math.sqrt(3)); // ~76.00px (~8.00R)
+        // 14 dots per side: total 42 dots, exactly balanced across 3 colors (14 per color)
+        const dotsPerSide = 14;
+        const totalDots = 42;
+        const step = sideLength / dotsPerSide; // ~18.80px (~1.98R)
+        const neighborGap = step - dotRadius * 2; // ~7.78px = 0.819R <= 1.4R (smaller than ball diameter)
+        const innerClearance = inRadius - dotRadius; // ~70.49px (~7.42R) >= 2.4R (MIN_INNER_HALF)
+        const maxReach = circumRadius + dotRadius; // ~157.50px
+        return {
+          kind: 'dotTriangle',
+          sideLength,
+          circumRadius,
+          inRadius,
+          dotRadius,
+          dotsPerSide,
+          totalDots,
+          step,
+          neighborGap,
+          innerClearance,
+          maxReach,
+          reach: maxReach
+        };
+      }
+
+      function getDotTriangleDots(o, ballRadius = BALL_RADIUS) {
+        const geom = computeDotTriangleGeometry(ballRadius, o.scale || 1.0, o.cols);
+        const rot = norm(o.rot || 0);
+        const cosA = Math.cos(rot), sinA = Math.sin(rot);
+        const cols = (o.cols && o.cols.length >= 3) ? o.cols : [0, 1, 2];
+        const dots = [];
+
+        // Equilateral triangle vertices: V0 (top), V1 (bottom-right), V2 (bottom-left)
+        const V0 = { x: 0, y: -geom.circumRadius };
+        const V1 = { x: geom.sideLength / 2, y: geom.inRadius };
+        const V2 = { x: -geom.sideLength / 2, y: geom.inRadius };
+        const verts = [V0, V1, V2];
+
+        for (let side = 0; side < 3; side++) {
+          const colIdx = cols[side % cols.length];
+          const startV = verts[side];
+          const endV = verts[(side + 1) % 3];
+          const dx = (endV.x - startV.x) / geom.dotsPerSide;
+          const dy = (endV.y - startV.y) / geom.dotsPerSide;
+
+          for (let j = 0; j < geom.dotsPerSide; j++) {
+            const lx = startV.x + j * dx;
+            const ly = startV.y + j * dy;
+            const gx = lx * cosA - ly * sinA;
+            const gy = lx * sinA + ly * cosA;
+            dots.push({ x: gx, y: gy, lx, ly, r: geom.dotRadius, col: colIdx, side, index: side * geom.dotsPerSide + j });
+          }
+        }
+        return { geom, dots };
+      }
+
+      /**
+       * 4. Solid Triangle Geometry (Obstacle B)
+       * Equilateral triangle made of 3 thick bars with rounded ends (round-cap), scaled by OBSTACLE_SIZE_BOOST (1.25x), 3 colors
+       */
+      function computeSolidTriangleGeometry(ballRadius = BALL_RADIUS, scale = 1.0, cols = [0, 1, 2]) {
+        const R = ballRadius * scale;
+        const targetReach = NEW_OBSTACLE_TARGET_REACH * (NEW_OBSTACLE_SCALE_BY_TYPE.solidTriangle || 1.0) * R; // ~157.50px
+        const barThickness = 1.50 * R;      // ~14.25px (+7.1% thickness from 1.40R, <= +10% boost limit, ~5.5% of side)
+        const halfThickness = barThickness / 2; // ~7.125px (0.75R)
+        // reach = (side / sqrt(3)) + halfThickness => side = (reach - halfThickness) * sqrt(3)
+        const sideLength = (targetReach - halfThickness) * Math.sqrt(3); // ~260.46px (~27.42R)
+        const circumRadius = sideLength / Math.sqrt(3); // ~150.38px (~15.83R)
+        const inRadius = sideLength / (2 * Math.sqrt(3)); // ~75.19px (~7.91R)
+        const innerClearance = inRadius - halfThickness; // ~68.06px (~7.16R) >= 2.4R (MIN_INNER_HALF)
+        const maxReach = circumRadius + halfThickness; // ~157.50px
+        return {
+          kind: 'solidTriangle',
+          sideLength,
+          circumRadius,
+          inRadius,
+          barThickness,
+          halfThickness,
+          innerClearance,
+          maxReach,
+          reach: maxReach
+        };
+      }
+
+      function getSolidTriangleBars(o, ballRadius = BALL_RADIUS) {
+        const geom = computeSolidTriangleGeometry(ballRadius, o.scale || 1.0, o.cols);
+        const rot = norm(o.rot || 0);
+        const cosA = Math.cos(rot), sinA = Math.sin(rot);
+        const cols = (o.cols && o.cols.length >= 3) ? o.cols : [0, 1, 2];
+
+        const V0 = { x: 0, y: -geom.circumRadius };
+        const V1 = { x: geom.sideLength / 2, y: geom.inRadius };
+        const V2 = { x: -geom.sideLength / 2, y: geom.inRadius };
+        const verts = [V0, V1, V2];
+
+        const bars = [];
+        for (let i = 0; i < 3; i++) {
+          const p1 = verts[i];
+          const p2 = verts[(i + 1) % 3];
+          const colIdx = cols[i % cols.length];
+
+          const p1Rot = { x: p1.x * cosA - p1.y * sinA, y: p1.x * sinA + p1.y * cosA };
+          const p2Rot = { x: p2.x * cosA - p2.y * sinA, y: p2.x * sinA + p2.y * cosA };
+          bars.push({
+            index: i,
+            col: colIdx,
+            p1: p1Rot,
+            p2: p2Rot,
+            localP1: p1,
+            localP2: p2,
+            thickness: geom.barThickness,
+            halfThickness: geom.halfThickness
+          });
+        }
+        return { geom, bars };
+      }
+
+      /**
+       * 5. Solid Hexagon Geometry
+       * Regular hexagon of 6 thick rounded bars with round-caps, 4 palette colors with repeats [1, 2, 0, 3, 1, 3]
+       */
+      function computeSolidHexagonGeometry(ballRadius = BALL_RADIUS, scale = 1.0, cols = [1, 2, 0, 3, 1, 3]) {
+        const R = ballRadius * scale;
+        const targetReach = NEW_OBSTACLE_TARGET_REACH * (NEW_OBSTACLE_SCALE_BY_TYPE.solidHexagon || 1.0) * R;
+        const barThickness = 1.45 * R;      // ~13.775px (+11.5% thickness to match ring weight, <= +15%)
+        const halfThickness = barThickness / 2; // ~6.8875px (0.725R)
+        // reach = side + halfThickness => side = reach - halfThickness
+        const sideLength = targetReach - halfThickness; // ~119.11px (~12.54R)
+        const circumRadius = sideLength;     // ~119.11px (~12.54R)
+        const apothem = sideLength * (Math.sqrt(3) / 2); // ~103.15px (~10.86R)
+        const innerClearance = apothem - halfThickness; // ~96.27px (~10.13R) >= 1.8R
+        const maxReach = circumRadius + halfThickness; // ~126.0px (matches RING_OUTER_R)
+        return {
+          kind: 'solidHexagon',
+          sideLength,
+          circumRadius,
+          apothem,
+          barThickness,
+          halfThickness,
+          innerClearance,
+          maxReach,
+          reach: maxReach
+        };
+      }
+
+      function getSolidHexagonBars(o, ballRadius = BALL_RADIUS) {
+        const geom = computeSolidHexagonGeometry(ballRadius, o.scale || 1.0, o.cols);
+        const rot = norm(o.rot || 0);
+        const cosA = Math.cos(rot), sinA = Math.sin(rot);
+        const defaultHexCols = [1, 2, 0, 3, 1, 3];
+        const cols = (o.cols && o.cols.length === 6) ? o.cols : (o.cols && o.cols.length === 4 ? [o.cols[1], o.cols[2], o.cols[0], o.cols[3], o.cols[1], o.cols[3]] : defaultHexCols);
+
+        // Regular hexagon vertices with top side horizontal:
+        // Angles: -2pi/3 + k*pi/3 for k = 0..5
+        const verts = [];
+        for (let k = 0; k < 6; k++) {
+          const a = -Math.PI * 2 / 3 + k * (Math.PI / 3);
+          verts.push({ x: geom.circumRadius * Math.cos(a), y: geom.circumRadius * Math.sin(a) });
+        }
+
+        const bars = [];
+        for (let i = 0; i < 6; i++) {
+          const p1 = verts[i];
+          const p2 = verts[(i + 1) % 6];
+          const colIdx = cols[i % cols.length];
+
+          const p1Rot = { x: p1.x * cosA - p1.y * sinA, y: p1.x * sinA + p1.y * cosA };
+          const p2Rot = { x: p2.x * cosA - p2.y * sinA, y: p2.x * sinA + p2.y * cosA };
+          bars.push({
+            index: i,
+            col: colIdx,
+            p1: p1Rot,
+            p2: p2Rot,
+            localP1: p1,
+            localP2: p2,
+            thickness: geom.barThickness,
+            halfThickness: geom.halfThickness
+          });
+        }
+        return { geom, bars };
+      }
+
+      // Shared Point-to-Segment Distance Helper
+      function pointSegmentDist(px, py, x1, y1, x2, y2) {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const l2 = dx * dx + dy * dy;
+        if (l2 === 0) return Math.hypot(px - x1, py - y1);
+        let t = ((px - x1) * dx + (py - y1) * dy) / l2;
+        t = Math.max(0, Math.min(1, t));
+        return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+      }
+
+      // Shared Collision Tester for Solid Bar Obstacles (with Corner Grace)
+      function testSolidBarsHit(bars, b, e, r, dy) {
+        const laneCenter = (typeof W !== 'undefined' ? W / 2 : 180);
+        const px = (b && typeof b.x === 'number') ? (b.x - laneCenter) : 0, py = dy;
+        let matchingTouch = false;
+        let mismatchedTouch = false;
+        let minMismatchedDist = Infinity;
+
+        for (let i = 0; i < bars.length; i++) {
+          const bar = bars[i];
+          const dist = pointSegmentDist(px, py, bar.p1.x, bar.p1.y, bar.p2.x, bar.p2.y);
+          const thresh = r + bar.halfThickness;
+          if (dist < thresh) {
+            if (bar.col === b.col) {
+              matchingTouch = true;
+            } else {
+              mismatchedTouch = true;
+              if (dist - thresh < minMismatchedDist) {
+                minMismatchedDist = dist - thresh;
+              }
+            }
+          }
+        }
+
+        if (!mismatchedTouch) return false;
+        // If touching mismatched bar and NOT touching any matching bar: fatal!
+        if (!matchingTouch) return true;
+        // If touching both matching and mismatched bar (e.g. at a corner joint):
+        // Allow corner grace margin so outer corner tips do not cause false deaths
+        const CORNER_GRACE = e ? 4.5 : 3.5;
+        return (-minMismatchedDist > CORNER_GRACE);
+      }
+
+      // Shared Collision Tester for Dotted Obstacles (with Multi-Dot Seam Safety)
+      function testDottedHit(dots, b, e, r, dy) {
+        const laneCenter = (typeof W !== 'undefined' ? W / 2 : 180);
+        const px = (b && typeof b.x === 'number') ? (b.x - laneCenter) : 0, py = dy;
+        let matchingTouch = false;
+        let mismatchedTouch = false;
+        let minMismatchedDist = Infinity;
+
+        for (let i = 0; i < dots.length; i++) {
+          const dot = dots[i];
+          const dist = Math.hypot(px - dot.x, py - dot.y);
+          const thresh = r + dot.r;
+          if (dist < thresh) {
+            if (dot.col === b.col) {
+              matchingTouch = true;
+            } else {
+              mismatchedTouch = true;
+              if (dist - thresh < minMismatchedDist) {
+                minMismatchedDist = dist - thresh;
+              }
+            }
+          }
+        }
+
+        if (!mismatchedTouch) return false;
+        if (!matchingTouch) return true;
+        // Seam grace margin at color transitions
+        const SEAM_GRACE = e ? 4.0 : 3.0;
+        return (-minMismatchedDist > SEAM_GRACE);
+      }
+
+      // High-performance batched dot renderer (1 path per color, fill once)
+      function drawBatchedDots(c, dots, colors) {
+        const groups = {};
+        for (let i = 0; i < dots.length; i++) {
+          const d = dots[i];
+          if (!groups[d.col]) groups[d.col] = [];
+          groups[d.col].push(d);
+        }
+        for (const colIdx in groups) {
+          const colorObj = colors[colIdx];
+          c.fillStyle = colorObj ? colorObj.hex : '#FFF';
+          c.beginPath();
+          const group = groups[colIdx];
+          for (let j = 0; j < group.length; j++) {
+            const dot = group[j];
+            c.moveTo(dot.x + dot.r, dot.y);
+            c.arc(dot.x, dot.y, dot.r, 0, TAU);
+          }
+          c.fill();
+        }
+      }
+
+      // Layered rounded bar renderer for solid shapes (overlapping round joints)
+      function drawLayeredBars(c, bars, colors) {
+        c.lineCap = 'round';
+        for (let i = 0; i < bars.length; i++) {
+          const bar = bars[i];
+          const colorObj = colors[bar.col];
+          c.lineWidth = bar.thickness;
+          c.strokeStyle = colorObj ? colorObj.hex : '#FFF';
+          c.beginPath();
+          c.moveTo(bar.p1.x, bar.p1.y);
+          c.lineTo(bar.p2.x, bar.p2.y);
+          c.stroke();
+        }
+      }
+
+      // Debug Visualizers for New Obstacles
+      function drawDebugDottedObstacle(c, geom, dots, ball, colors, o, nextObs) {
+        c.save();
+        // Inner clearance boundary
+        c.strokeStyle = 'rgba(255, 235, 59, 0.45)';
+        c.lineWidth = 1.5;
+        c.setLineDash([4, 4]);
+        c.beginPath();
+        c.arc(0, 0, geom.innerClearance, 0, TAU);
+        c.stroke();
+
+        // Outer rotating reach boundary
+        c.strokeStyle = 'rgba(0, 229, 255, 0.40)';
+        c.beginPath();
+        c.arc(0, 0, geom.maxReach || geom.reach, 0, TAU);
+        c.stroke();
+        c.setLineDash([]);
+
+        // Metrics text
+        c.fillStyle = 'rgba(255, 255, 255, 0.9)';
+        c.font = '9px monospace';
+        c.textAlign = 'center';
+        const reachR = ((geom.maxReach || geom.reach) / BALL_RADIUS).toFixed(1);
+        const clearR = (geom.innerClearance / BALL_RADIUS).toFixed(1);
+        c.fillText(`${geom.kind} | reach:${(geom.maxReach || geom.reach).toFixed(1)}px (${reachR}R) | clear:${geom.innerClearance.toFixed(1)}px (${clearR}R)`, 0, -geom.innerClearance - 6);
+
+        if (o && nextObs) {
+          const edgeGap = Math.abs(o.y - nextObs.y) - (o.ext || 134) - (nextObs.ext || 134);
+          c.fillStyle = 'rgba(129, 199, 132, 0.9)';
+          c.fillText(`gap to next: ${edgeGap.toFixed(1)}px`, 0, (geom.maxReach || geom.reach) + 14);
+        }
+        c.restore();
+      }
+
+      function drawDebugSolidObstacle(c, geom, bars, ball, colors, o, nextObs) {
+        c.save();
+        // Inner clearance boundary
+        c.strokeStyle = 'rgba(255, 235, 59, 0.45)';
+        c.lineWidth = 1.5;
+        c.setLineDash([4, 4]);
+        c.beginPath();
+        c.arc(0, 0, geom.innerClearance, 0, TAU);
+        c.stroke();
+
+        // Outer rotating reach boundary
+        c.strokeStyle = 'rgba(0, 229, 255, 0.40)';
+        c.beginPath();
+        c.arc(0, 0, geom.maxReach || geom.reach, 0, TAU);
+        c.stroke();
+        c.setLineDash([]);
+
+        // Metrics text
+        c.fillStyle = 'rgba(255, 255, 255, 0.9)';
+        c.font = '9px monospace';
+        c.textAlign = 'center';
+        const reachR = ((geom.maxReach || geom.reach) / BALL_RADIUS).toFixed(1);
+        const clearR = (geom.innerClearance / BALL_RADIUS).toFixed(1);
+        c.fillText(`${geom.kind} | reach:${(geom.maxReach || geom.reach).toFixed(1)}px (${reachR}R) | clear:${geom.innerClearance.toFixed(1)}px (${clearR}R)`, 0, -geom.innerClearance - 6);
+
+        if (o && nextObs) {
+          const edgeGap = Math.abs(o.y - nextObs.y) - (o.ext || 134) - (nextObs.ext || 134);
+          c.fillStyle = 'rgba(129, 199, 132, 0.9)';
+          c.fillText(`gap to next: ${edgeGap.toFixed(1)}px`, 0, (geom.maxReach || geom.reach) + 14);
+        }
+        c.restore();
+      }
+
+      // =========================================================================
+      // COLOR BAR OBSTACLE CONFIGURATION (gate / g)
+      // =========================================================================
+      const DEBUG_COLLISION = false; // When true, outlines collision AABB boxes over obstacles for verification
+      const BAR_THICKNESS = 18;      // Uniform height for horizontal Color Bar Obstacle (gate)
+      const BAR_TOTAL_WIDTH = W;     // 360px (game-area reference width)
+      const BAR_SEGMENT_COUNT = 4;   // 4 color segments
+      const BAR_SEGMENT_WIDTH = BAR_TOTAL_WIDTH / BAR_SEGMENT_COUNT; // 90px per segment
+
+      function getGateSegments(o) {
+        const w = BAR_SEGMENT_WIDTH;
+        const ox = (o.rot !== undefined ? o.rot : (o.x !== undefined ? o.x : 0));
+        const shift = ((ox % BAR_TOTAL_WIDTH) + BAR_TOTAL_WIDTH) % BAR_TOTAL_WIDTH;
+        const baseX = ((shift - w / 2) % BAR_TOTAL_WIDTH + BAR_TOTAL_WIDTH) % BAR_TOTAL_WIDTH;
+        const cols = o.cols || [0, 1, 2, 3];
+        const pieces = [];
+
+        for (let i = 0; i < BAR_SEGMENT_COUNT; i++) {
+          const rawLeft = (baseX + i * w) % BAR_TOTAL_WIDTH;
+          const rawRight = rawLeft + w;
+          const colIdx = cols[i % cols.length];
+
+          if (rawRight <= BAR_TOTAL_WIDTH) {
+            pieces.push({ col: colIdx, segIdx: i, x1: rawLeft - BAR_TOTAL_WIDTH / 2, x2: rawRight - BAR_TOTAL_WIDTH / 2 });
+          } else {
+            pieces.push({ col: colIdx, segIdx: i, x1: rawLeft - BAR_TOTAL_WIDTH / 2, x2: BAR_TOTAL_WIDTH / 2 });
+            pieces.push({ col: colIdx, segIdx: i, x1: -BAR_TOTAL_WIDTH / 2, x2: rawRight - BAR_TOTAL_WIDTH - BAR_TOTAL_WIDTH / 2 });
+          }
+        }
+        return pieces;
+      }
+
+      const START_X = W / 2;         // Fixed horizontal start center (180px)
+      const START_Y = 0;             // Fixed baseline vertical start center
+      const SPAWN_POINT = { X: START_X, Y: START_Y }; // Configurable ball spawn position / resting floor
+
+      function getPhysicsScale(viewH) {
+        return (SCALE_PHYSICS_WITH_SCREEN && typeof viewH === 'number' && Number.isFinite(viewH) && viewH > 0)
+          ? (viewH / REFERENCE_HEIGHT)
+          : 1.0;
+      }
+
+      function getLivePhysics(viewH) {
+        const scale = getPhysicsScale(viewH);
+        const gravity = PHYSICS_CONFIG.GRAVITY * scale;
+        const jumpVelocity = PHYSICS_CONFIG.JUMP_VELOCITY * scale;
+        const maxFallSpeed = PHYSICS_CONFIG.MAX_FALL_SPEED * scale;
+        const maxRiseSpeed = Math.abs(jumpVelocity);
+        const jumpHeight = (jumpVelocity * jumpVelocity) / (2 * gravity);
+        const jumpArcTime = (2 * Math.abs(jumpVelocity)) / gravity;
+        const minObstacleGap = Math.max(BALL_DIAMETER * 4, jumpHeight * 2.5);
+        const safeZoneHeight = Math.max(BALL_DIAMETER * 2.5, jumpHeight * 1.2);
+        return {
+          scale,
+          gravity,
+          jumpVelocity,
+          maxFallSpeed,
+          maxRiseSpeed,
+          jumpHeight,
+          jumpArcTime,
+          minObstacleGap,
+          safeZoneHeight,
+          viewH
+        };
+      }
+
+      // Physics-derived obstacle spacing and safe-zone constants (evaluated from PHYSICS_CONFIG)
+      const JUMP_HEIGHT = (PHYSICS_CONFIG.JUMP_VELOCITY * PHYSICS_CONFIG.JUMP_VELOCITY) / (2 * PHYSICS_CONFIG.GRAVITY); // ~72.32px at reference scale
+      const JUMP_TIME_ARC = (2 * Math.abs(PHYSICS_CONFIG.JUMP_VELOCITY)) / PHYSICS_CONFIG.GRAVITY;                      // ~0.643s
+      // MIN_OBSTACLE_GAP: clear vertical gap between bottom edge of an obstacle and top edge of the next
+      const MIN_OBSTACLE_GAP = Math.max(BALL_DIAMETER * 4, JUMP_HEIGHT * 2.5); // ~180.8px floor at reference scale
+      // SAFE_ZONE_HEIGHT: clear band inside every gap where the ball can safely hover & line up (>= 2.5 ball diameters)
+      const SAFE_ZONE_HEIGHT = Math.max(BALL_DIAMETER * 2.5, JUMP_HEIGHT * 1.2); // ~86.8px
+      const SPACING_MULTIPLIER = 1.45;
+      const NEW_OBSTACLE_GAP_MULTIPLIER = 1.75; // Raised by 25% from 1.4 to 1.75 for forgiving passages
+      const NEW_OBSTACLE_GAP_FLOOR_MULTIPLIER = 1.4; // Raised floor spacing multiplier from 1.2 to 1.4 (>= 1.4 * MIN_OBSTACLE_GAP)
+      const NEW_OBSTACLE_KINDS = new Set([
+        'dotRing', 'dotSquare', 'dotTriangle', 'solidTriangle', 'solidHexagon',
+        'dR', 'dS', 'dT', 'sT', 'sH',
+        'dot-ring', 'dot-square', 'dot-triangle', 'solid-triangle', 'solid-hexagon',
+        'dr', 'ds', 'dt', 'st', 'sh'
+      ]);
+
+      function isNewObstacleType(k) {
+        if (!k) return false;
+        return NEW_OBSTACLE_KINDS.has(k);
+      }
+
+      function isBoostedGapType(k) {
+        if (!k) return false;
+        return isNewObstacleType(k) || k === 'c' || k === 'cross';
+      }
+
+      // Obstacle vertical half-extents (from center y to outer edge)
+      const OBSTACLE_EXTENTS = {
+        ring: 134, r: 134,
+        ringH: 134, rH: 134,
+        ringO: 134, rO: 134,
+        pulse: 136, p: 136,
+        cross: 124, c: 124,
+        diamond: 145, d: 145, square: 145,
+        gate: 22, g: 22,
+        swing: 22, w: 22,
+        shutter: 22, s: 22,
+        orbit: 116, o: 116,
+        dotRing: 134, 'dot-ring': 134, dR: 134, dr: 134,
+        dotSquare: 134, 'dot-square': 134, dS: 134, ds: 134,
+        dotTriangle: 165, 'dot-triangle': 165, dT: 165, dt: 165,
+        solidTriangle: 165, 'solid-triangle': 165, sT: 165, st: 165,
+        solidHexagon: 134, 'solid-hexagon': 134, sH: 134, sh: 134
+      };
+
+      function getObstacleExtent(oOrType) {
+        if (!oOrType) return 134;
+        if (typeof oOrType === 'object') {
+          if (typeof oOrType.ext === 'number') return oOrType.ext;
+          const k = oOrType.kind || oOrType.type;
+          return OBSTACLE_EXTENTS[k] || 134;
+        }
+        return OBSTACLE_EXTENTS[oOrType] || 134;
+      }
+
+      function getClearGapForLevel(levelId, viewH, isBoosted = false) {
+        const livePhys = getLivePhysics(viewH);
+        const minGap = livePhys.minObstacleGap;
+        const D = BALL_DIAMETER || (2 * BALL_RADIUS);
+        const comfortFloor = Math.max(2.0 * livePhys.jumpHeight + 2 * D, livePhys.safeZoneHeight + 2 * D);
+        if (!isBoosted) {
+          if (!levelId) return minGap * SPACING_MULTIPLIER;
+          const progress = Math.max(0, Math.min(1, (levelId - 1) / 99));
+          const mult = 1.0 + (SPACING_MULTIPLIER - 1.0) * (1 - progress);
+          return Math.max(minGap, minGap * mult);
+        }
+        const progress = levelId ? Math.max(0, Math.min(1, (levelId - 1) / 99)) : 0;
+        const newMult = NEW_OBSTACLE_GAP_FLOOR_MULTIPLIER + (NEW_OBSTACLE_GAP_MULTIPLIER - NEW_OBSTACLE_GAP_FLOOR_MULTIPLIER) * (1 - progress);
+        return Math.max(minGap * newMult, comfortFloor);
+      }
+
+      function getClearGapForEndless(cleared, viewH, isBoosted = false) {
+        const livePhys = getLivePhysics(viewH);
+        const minGap = livePhys.minObstacleGap;
+        const D = BALL_DIAMETER || (2 * BALL_RADIUS);
+        const comfortFloor = Math.max(2.0 * livePhys.jumpHeight + 2 * D, livePhys.safeZoneHeight + 2 * D);
+        if (!isBoosted) {
+          const progress = Math.max(0, Math.min(1, (cleared || 0) / 60));
+          const mult = 1.0 + (SPACING_MULTIPLIER - 1.0) * (1 - progress);
+          return Math.max(minGap, minGap * mult);
+        }
+        const progress = Math.max(0, Math.min(1, (cleared || 0) / 60));
+        const newMult = NEW_OBSTACLE_GAP_FLOOR_MULTIPLIER + (NEW_OBSTACLE_GAP_MULTIPLIER - NEW_OBSTACLE_GAP_FLOOR_MULTIPLIER) * (1 - progress);
+        return Math.max(minGap * newMult, comfortFloor);
+      }
+
+      function ensureUpcomingPassableTiming(o, targetCol) {
+        if (!o) return;
+        const kind = o.kind || o.type;
+
+        // 1. Passability Guarantee for 3-color Triangles:
+        // Ensure that the triangle strictly contains targetCol
+        if (kind === 'dotTriangle' || kind === 'dT' || kind === 'solidTriangle' || kind === 'sT') {
+          if (o.cols && !o.cols.includes(targetCol)) {
+            o.cols[0] = targetCol;
+          }
+        }
+
+        if (kind === 'ring' || kind === 'r' || kind === 'ringH' || kind === 'rH' || kind === 'ringO' || kind === 'rO' ||
+            kind === 'cross' || kind === 'c' || kind === 'diamond' || kind === 'd' || kind === 'square' || kind === 'pulse' || kind === 'p' ||
+            kind === 'dotRing' || kind === 'dR' || kind === 'dotSquare' || kind === 'dS' ||
+            kind === 'dotTriangle' || kind === 'dT' || kind === 'solidTriangle' || kind === 'sT' ||
+            kind === 'solidHexagon' || kind === 'sH') {
+          const spd = Math.abs(o.spd) || 1.1;
+          const dir = o.spd < 0 ? -1 : 1;
+          const entryAngle = Math.PI / 2; // entrance from bottom
+          let segOffset;
+          if (kind === 'cross' || kind === 'c') {
+            segOffset = targetCol * QT;
+          } else if (kind === 'diamond' || kind === 'd' || kind === 'square' || kind === 'dotSquare' || kind === 'dS') {
+            segOffset = (targetCol - 0.5) * QT;
+          } else if (kind === 'dotTriangle' || kind === 'dT' || kind === 'solidTriangle' || kind === 'sT') {
+            const colIdx = o.cols ? o.cols.indexOf(targetCol) : 0;
+            segOffset = (colIdx >= 0 ? colIdx : 0) * (TAU / 3);
+          } else if (kind === 'solidHexagon' || kind === 'sH') {
+            const colIdx = o.cols ? o.cols.indexOf(targetCol) : 0;
+            segOffset = (colIdx >= 0 ? colIdx : 0) * (TAU / 6);
+          } else {
+            segOffset = (targetCol + 0.5) * QT;
+          }
+          const currentSegAngle = norm(o.rot + segOffset);
+          let angleDiff = dir > 0 ? norm(entryAngle - currentSegAngle) : norm(currentSegAngle - entryAngle);
+          let timeToArrival = angleDiff / spd;
+          if (timeToArrival > 2.0) {
+            const desiredTime = 1.4;
+            const targetDiff = desiredTime * spd;
+            const newSegAngle = dir > 0 ? norm(entryAngle - targetDiff) : norm(entryAngle + targetDiff);
+            o.rot = norm(newSegAngle - segOffset);
+          }
+        }
+      }
+
+      // Color transition interpolation helpers
+      function hexToRgb(hex) {
+        const num = parseInt(hex.slice(1), 16);
+        return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+      }
+      function interpolateColor(hex1, hex2, factor) {
+        const c1 = hexToRgb(hex1), c2 = hexToRgb(hex2);
+        const f = Math.max(0, Math.min(1, factor));
+        const r = Math.round(c1[0] + (c2[0] - c1[0]) * f);
+        const g = Math.round(c1[1] + (c2[1] - c1[1]) * f);
+        const b = Math.round(c1[2] + (c2[2] - c1[2]) * f);
+        return 'rgb(' + r + ',' + g + ',' + b + ')';
+      }
+      function shiftColorLightness(hex, amount) {
+        const rgb = hexToRgb(hex);
+        const target = amount > 0 ? 255 : 0;
+        const factor = Math.abs(amount);
+        const r = Math.round(rgb[0] + (target - rgb[0]) * factor);
+        const g = Math.round(rgb[1] + (target - rgb[1]) * factor);
+        const b = Math.round(rgb[2] + (target - rgb[2]) * factor);
+        return 'rgb(' + r + ',' + g + ',' + b + ')';
+      }
 
       // Height conversion: 60px step = 10 height units (1 unit per 6px climbed)
       const UNITS_PER_PX = 1 / 6;
@@ -1593,40 +2619,24 @@
         }
         c.fill();
       }
-      const norm = a => ((a % TAU) + TAU) % TAU;
 
       /* ---------- Game Engine ---------- */
       function createGame(canvas, cb) {
         const c = canvas.getContext('2d');
-        let dpr = Math.min(window.devicePixelRatio || 1, 2);
+        let dpr = Math.min(window.devicePixelRatio || 1, 3);
         let s = null, raf = 0, last = 0, paused = false, acc = 0, alive = true, ro = null;
         let rafResizeId = 0;
 
-        function getSafeBottomLogical(k) {
-          let safeBottomCss = 0;
-          try {
-            const sab = getComputedStyle(document.documentElement).getPropertyValue('--sab');
-            const parsed = parseFloat(sab);
-            if (!isNaN(parsed) && parsed > 0) safeBottomCss = parsed;
-          } catch (e) { }
-          return safeBottomCss / (k || 1);
+        function getTargetBallY(viewH, isStarted = false) {
+          // At rest: exact vertical center (50%). During gameplay: 58% down screen (comfortable 50-65% band with forward visibility)
+          return isStarted ? viewH * 0.58 : viewH * 0.50;
         }
 
-        function getTargetBallY(viewH) {
-          const k = (canvas && canvas.width > 0) ? (canvas.width / W) : 1;
-          const safeBottomLogical = getSafeBottomLogical(k);
-          const minRequiredMargin = STEPPX + BR + 12; // 60 + 9.5 + 12 = 81.5px
-          const bottomMargin = Math.max(90, Math.max(minRequiredMargin, viewH * 0.12)) + safeBottomLogical;
-          return viewH - bottomMargin;
-        }
-
-        function computeFirstOffset(viewH, ballScreenY) {
-          const R = 118;
-          const strokeHalf = (cb.opt().easy ? 14 : 16) / 2; // 7 or 8
-          const minCY = R + strokeHalf + 8; // keeps ring top >= 8px inside canvas
-          const maxCY = ballScreenY - (R + strokeHalf + BR + 40); // >= 40px clear space between ring and ball
-          const ringCenterScreenY = Math.max(minCY, Math.min(viewH / 2, maxCY));
-          return ballScreenY - ringCenterScreenY;
+        function computeFirstOffset(viewH, ballScreenY, firstKind = 'r') {
+          const firstExt = getObstacleExtent(firstKind);
+          const hasBoosted = isBoostedGapType(firstKind);
+          const initialGap = getClearGapForLevel(1, viewH, hasBoosted);
+          return firstExt + initialGap; // from baseline home
         }
 
         function doSize() {
@@ -1636,7 +2646,7 @@
 
           // Cap total canvas pixels to <= 1.6M for low-end phone performance
           const MAX_PIXELS = 1600000;
-          let baseDpr = Math.min(window.devicePixelRatio || 1, 2);
+          let baseDpr = Math.min(window.devicePixelRatio || 1, 3);
           const targetW = r.width * baseDpr;
           const targetH = r.height * baseDpr;
           if (targetW * targetH > MAX_PIXELS) {
@@ -1653,25 +2663,32 @@
             canvas.height = newH;
           }
 
-          if (s && !s.started) {
+          if (s) {
             const k = canvas.width / W;
             const viewH = canvas.height / k;
-            const newTargetBallY = getTargetBallY(viewH);
-            const newFirstOffset = computeFirstOffset(viewH, newTargetBallY);
-            s.firstOffset = newFirstOffset;
-            s.cam = 0 - newTargetBallY;
-            if (!s.level) {
-              s.obs.forEach(o => {
-                o.y = -newFirstOffset - o.id * s.gap;
-              });
-              s.items.forEach((it, idx) => {
-                const obsId = idx + 1;
-                it.y = -newFirstOffset - obsId * s.gap + s.gap / 2;
-              });
-              s.shieldItems.forEach((it, idx) => {
-                const obsId = (idx * 6) + 3;
-                it.y = -newFirstOffset - obsId * s.gap + s.gap * 0.65;
-              });
+            s.phys = getLivePhysics(viewH);
+            const oldSpawnY = s.ball.spawnY;
+            s.ball.spawnX = SPAWN_POINT.X;
+            s.ball.spawnY = SPAWN_POINT.Y;
+            if (!s.started || s.ball.isGrounded) {
+              const newTargetBallY = getTargetBallY(viewH, false);
+              const newFirstOffset = computeFirstOffset(viewH, newTargetBallY);
+              const offsetDiff = (-newFirstOffset) - (s.obs.length > 0 ? s.obs[0].y : -s.firstOffset);
+              s.firstOffset = newFirstOffset;
+              s.cam = 0 - newTargetBallY;
+              if (offsetDiff !== 0) {
+                s.obs.forEach(o => { o.y += offsetDiff; });
+                s.items.forEach(it => { it.y += offsetDiff; });
+                s.shieldItems.forEach(it => { it.y += offsetDiff; });
+              }
+              s.ball.x = s.ball.spawnX;
+              s.ball.y = s.ball.spawnY;
+              s.ball.vy = 0;
+              s.ball.isGrounded = true;
+            } else {
+              const offsetAboveSpawn = s.ball.y - oldSpawnY;
+              s.ball.x = s.ball.spawnX;
+              s.ball.y = s.ball.spawnY + offsetAboveSpawn;
             }
           }
         }
@@ -1697,19 +2714,29 @@
           };
         }
 
-        function buildLevel(LV, firstOffset) {
+        function buildLevel(LV, firstOffset, viewH) {
           const rnd = mulberry32(LV.id * 7919);
           const C = (typeof window !== 'undefined' ? window.CSA_CAMPAIGN : null);
           const seq = C ? C.parseSeq(LV.seq) : [];
           const n = seq.length;
           const obs = [];
-          let curY = -firstOffset;
+          const curViewH = viewH || (s && s.phys ? s.phys.viewH : undefined);
+          const firstTok = seq[0];
+          const hasFirstBoosted = firstTok ? isBoostedGapType(firstTok.k) : false;
+          const initialGap = getClearGapForLevel(LV.id, curViewH, hasFirstBoosted);
+          const firstExt = firstTok ? getObstacleExtent(firstTok.k) : 134;
+          let curY = -(firstExt + initialGap);
+          let lastClearGap = initialGap;
 
           for (let i = 0; i < n; i++) {
             const tok = seq[i];
+            const currExt = getObstacleExtent(tok.k);
             if (i > 0) {
-              const minG = C ? C.minGap(seq[i - 1].k, tok.k) : 260;
-              curY -= Math.max(LV.gap, minG);
+              const prevExt = obs[i - 1].ext;
+              const hasBoosted = isBoostedGapType(seq[i - 1].k) || isBoostedGapType(tok.k);
+              const clearGap = getClearGapForLevel(LV.id, curViewH, hasBoosted);
+              lastClearGap = clearGap;
+              curY -= (prevExt + currExt + clearGap);
             }
             const m_i = 1 + (LV.ramp - 1) * (n > 1 ? i / (n - 1) : 0);
             const dir = (i % 2 ? 1 : -1);
@@ -1726,6 +2753,11 @@
             else if (tok.k === 'w') typeName = 'swing';
             else if (tok.k === 's') typeName = 'shutter';
             else if (tok.k === 'o') typeName = 'orbit';
+            else if (tok.k === 'dR') typeName = 'dotRing';
+            else if (tok.k === 'dS') typeName = 'dotSquare';
+            else if (tok.k === 'dT') typeName = 'dotTriangle';
+            else if (tok.k === 'sT') typeName = 'solidTriangle';
+            else if (tok.k === 'sH') typeName = 'solidHexagon';
 
             const a = tok.a ? tok.a.slice() : [];
             let spd = 0;
@@ -1739,25 +2771,42 @@
               spd = dir * (a[0] || 0);
             }
 
+            // Tip linear speed cap for enlarged obstacles:
+            // Ensure linear speed at max reach (157.5px) never exceeds ring's max linear speed (126px * 3.2 rad/s = 403.2 px/s)
+            if (tok.k === 'dT' || tok.k === 'sT' || typeName === 'dotTriangle' || typeName === 'solidTriangle') {
+              const maxTipAngSpd = 403.2 / 157.5; // ~2.56 rad/s
+              if (Math.abs(spd) > maxTipAngSpd) {
+                spd = Math.sign(spd) * maxTipAngSpd;
+              }
+            }
+
             let initialRot = ph;
             if (tok.k === 'g') {
               initialRot = ph * 57;
             }
 
-            const extVal = (C && C.EXT[tok.k]) ? C.EXT[tok.k] : 134;
+            let oCols = [0, 1, 2, 3];
+            if (tok.k === 'dT' || tok.k === 'sT' || typeName === 'dotTriangle' || typeName === 'solidTriangle') {
+              oCols = [0, 1, 2];
+            } else if (tok.k === 'sH' || typeName === 'solidHexagon') {
+              oCols = [1, 2, 0, 3, 1, 3];
+            }
+
             const o = {
               id: i,
               kind: tok.k,
               type: typeName,
               y: curY,
               rot: initialRot,
+              x: initialRot,
+              cols: oCols,
               spd: spd,
-              R: tok.k === 'd' ? 106 : 118,
+              R: tok.k === 'd' ? 125 : (tok.k === 'dR' ? 95 : tok.k === 'dS' ? 125 : tok.k === 'dT' ? 110 : tok.k === 'sT' ? 100 : tok.k === 'sH' ? 115 : 118),
               done: false,
               ph: ph,
               args: a,
               dir: dir,
-              ext: extVal
+              ext: currExt
             };
 
             obs.push(o);
@@ -1765,10 +2814,13 @@
 
           // Ball start color
           s.ball.col = Math.floor(rnd() * 4);
+          if (obs.length > 0) {
+            ensureUpcomingPassableTiming(obs[0], s.ball.col);
+          }
 
           // Finish line
           const lastObs = obs[n - 1];
-          const finishY = lastObs ? (lastObs.y - (lastObs.ext + 80)) : curY - 200;
+          const finishY = lastObs ? (lastObs.y - (lastObs.ext + Math.max(80, lastClearGap * 0.5))) : curY - 200;
 
           // Orbs & Shields
           const orbs = [];
@@ -1809,15 +2861,33 @@
           const curH = canvas.height || (r.height * dpr) || (H * dpr);
           const k = curW / W;
           const viewH = curH / k;
-          const initialTargetY = getTargetBallY(viewH);
+          const livePhys = getLivePhysics(viewH);
+          const initialTargetY = getTargetBallY(viewH, false);
           const initialFirstOffset = computeFirstOffset(viewH, initialTargetY);
 
           s = {
-            ball: { y: 0, from: 0, to: 0, mt: 1, col: Math.floor(Math.random() * 4) },
+            phys: livePhys,
+            ball: {
+              spawnX: SPAWN_POINT.X,
+              spawnY: SPAWN_POINT.Y,
+              x: SPAWN_POINT.X,
+              y: SPAWN_POINT.Y,
+              vy: 0,
+              isGrounded: true,
+              squash: 0,
+              oldCol: null,
+              transT: 0,
+              transMax: 0.20,
+              col: Math.floor(Math.random() * 4)
+            },
             cam: 0 - initialTargetY,
             firstOffset: initialFirstOffset,
             started: false,
             over: false,
+            dying: false,
+            dyingTimer: 0,
+            destroyParts: [],
+            destroyFlash: null,
             score: 0,
             maxHeight: 0,
             obstaclesCleared: 0,
@@ -1844,14 +2914,17 @@
             fx: [],
             gap: cb.opt().easy ? 380 : 340,
             level: null,
-            won: false
+            won: false,
+            prevSpawnType: null,
+            prevSpawnType2: null,
+            spawnBag: []
           };
 
           const LV = cb.level && cb.level();
           if (LV) {
-            buildLevel(LV, initialFirstOffset);
+            buildLevel(LV, initialFirstOffset, viewH);
           } else {
-            while (s.obs.length < 4) spawn();
+            while (s.obs.length < 4) spawn(viewH);
           }
         }
 
@@ -1860,49 +2933,326 @@
           return m * (cl <= 5 ? .5 : cl <= 15 ? .5 + (cl - 5) * .03 : cl <= 30 ? .8 + (cl - 15) * .02 : Math.min(1.1 + (cl - 30) * .015, 1.9));
         }
 
-        function spawn() {
-          const n = s.n++, y = -s.firstOffset - n * s.gap;
-          let pool = ['ring'];
-          if (n >= 8) pool.push('cross');
-          if (n >= 16) pool.push('gate');
-          if (n >= 24) pool.push('diamond');
-          const type = n < 8 ? 'ring' : pool[Math.floor(Math.random() * pool.length)];
+        function spawn(viewH) {
+          const n = s.n++;
+          // All obstacle types (existing + all 5 new types) are 100% eligible from obstacle 0 (no gating / thresholds)
+          const allEligiblePool = [
+            'ring', 'cross', 'gate', 'diamond',
+            'dotRing', 'solidHexagon', 'dotSquare', 'dotTriangle', 'solidTriangle'
+          ];
+
+          // Shuffle-bag generator with NO immediate repeats and NO repeat within last 2 obstacles (pool >= 4)
+          if (!s.spawnBag || s.spawnBag.length === 0) {
+            const newBag = allEligiblePool.slice();
+            for (let i = newBag.length - 1; i > 0; i--) {
+              const j = Math.floor(Math.random() * (i + 1));
+              const tmp = newBag[i]; newBag[i] = newBag[j]; newBag[j] = tmp;
+            }
+            if (s.prevSpawnType && newBag[0] === s.prevSpawnType && newBag.length > 1) {
+              const tmp = newBag[0]; newBag[0] = newBag[1]; newBag[1] = tmp;
+            }
+            s.spawnBag = newBag;
+          }
+
+          let pickIdx = -1;
+          for (let i = 0; i < s.spawnBag.length; i++) {
+            const cand = s.spawnBag[i];
+            if (cand !== s.prevSpawnType && cand !== s.prevSpawnType2) {
+              pickIdx = i;
+              break;
+            }
+          }
+          if (pickIdx === -1) {
+            for (let i = 0; i < s.spawnBag.length; i++) {
+              if (s.spawnBag[i] !== s.prevSpawnType) {
+                pickIdx = i;
+                break;
+              }
+            }
+          }
+          if (pickIdx === -1) pickIdx = 0;
+
+          const type = s.spawnBag.splice(pickIdx, 1)[0];
+          s.prevSpawnType2 = s.prevSpawnType;
+          s.prevSpawnType = type;
+
           const dir = n % 2 ? 1 : -1;
-          s.obs.push({
+          const currExt = getObstacleExtent(type);
+          const curViewH = viewH || (s && s.phys ? s.phys.viewH : undefined);
+          let y;
+          if (s.obs.length === 0) {
+            const hasBoosted = isBoostedGapType(type);
+            y = -(currExt + getClearGapForEndless(0, curViewH, hasBoosted));
+          } else {
+            const prevObs = s.obs[s.obs.length - 1];
+            const prevExt = getObstacleExtent(prevObs);
+            const hasBoosted = isBoostedGapType(prevObs.type || prevObs.kind) || isBoostedGapType(type);
+            const clearGap = getClearGapForEndless(s.obstaclesCleared, curViewH, hasBoosted);
+            y = (prevObs.y - prevExt) - currExt - clearGap;
+          }
+
+          let cols = [0, 1, 2, 3];
+          if (type === 'dotTriangle' || type === 'solidTriangle') {
+            const bCol = (s.ball && typeof s.ball.col === 'number') ? s.ball.col : 0;
+            const otherCols = [0, 1, 2, 3].filter(c => c !== bCol);
+            cols = [bCol, otherCols[0], otherCols[1]];
+          } else if (type === 'solidHexagon') {
+            cols = [1, 2, 0, 3, 1, 3];
+          }
+
+          const o = {
             id: n,
             type,
             y,
             rot: Math.random() * TAU,
-            spd: dir * diff() * (type == 'gate' ? 82 : type == 'diamond' ? 1.05 : 1.15),
-            R: type == 'ring' ? 118 : type == 'diamond' ? 106 : 100,
+            x: Math.random() * W,
+            cols,
+            spd: dir * diff() * (type == 'gate' ? 82 : type == 'diamond' ? 1.05 : type == 'dotRing' ? 1.15 : type == 'dotSquare' ? 0.95 : type == 'dotTriangle' ? 1.05 : type == 'solidTriangle' ? 1.05 : type == 'solidHexagon' ? 1.0 : 1.15),
+            R: type == 'ring' ? 118 : (type == 'diamond' || type == 'square') ? 125 : (type == 'dotRing') ? 120 : (type == 'solidHexagon' || type == 'dotSquare' || type == 'dotTriangle' || type == 'solidTriangle') ? 126 : 100,
+            ext: currExt,
             done: false
-          });
-          if (n >= 1) {
-            s.items.push({ y: y + s.gap / 2, got: false, a: 0 });
+          };
+          s.obs.push(o);
+          if (s.obs.length === 1) {
+            ensureUpcomingPassableTiming(o, s.ball.col);
+          } else if (s.obs.length >= 2) {
+            const prevObs = s.obs[s.obs.length - 2];
+            const prevExt = getObstacleExtent(prevObs);
+            const safeMidY = ((prevObs.y - prevExt) + (o.y + currExt)) / 2;
+            s.items.push({ y: safeMidY, got: false, a: 0 });
             if (n % 6 === 3) {
-              s.shieldItems.push({ y: y + s.gap * 0.65, got: false, a: 0 });
+              s.shieldItems.push({ y: safeMidY + 25, got: false, a: 0 });
             }
           }
         }
 
-        function die() {
-          if (s.over) return;
+        function triggerBallDestruction(collisionPoint) {
+          // Guard: if already dying or game over, ignore duplicate calls
+          if (s.dying || s.over) return;
+
+          // Practice mode handler: grant invulnerability without dying
           if (cb.opt().practice) {
             if (s.inv > 0) return;
             s.inv = 1;
-            const bb = s.ball;
-            bb.y = bb.mt < 1 ? bb.from : Math.min(0, bb.y + STEPPX);
-            bb.mt = 1;
-            bb.from = bb.to = bb.y;
-            s.flash = .3;
-            cb.sfx(200, .15, 'sine');
+            s.ball.vy = 0;
+            s.ball.squash = 0.2;
+            s.flash = 0.3;
+            cb.sfx(200, 0.15, 'sine');
             return;
           }
-          s.over = true;
-          s.flash = 0.5;
+
+          const impactVy = s.ball.vy;
+          s.dying = true;
+          s.dyingTimer = 0;
+          s.ball.vy = 0;
+          s.ball.isGrounded = false;
+
+          cb.sfx(120, 0.5, 'sawtooth');
+          cb.haptic('hit');
+
+          // Impact location: exact ball center at moment of collision
+          const impactX = (collisionPoint && typeof collisionPoint.x === 'number') ? collisionPoint.x : (s.ball.x || W / 2);
+          const impactY = (collisionPoint && typeof collisionPoint.y === 'number') ? collisionPoint.y : s.ball.y;
+
+          // Bias the dispersion slightly away from the collision direction plus random explosion asymmetry
+          const biasAngle = (collisionPoint && typeof collisionPoint.y === 'number' && collisionPoint.y < s.ball.y)
+            ? (Math.PI / 2) // Obstacle was above -> bias downward
+            : (impactVy > 0 ? -Math.PI / 2 : Math.PI / 2);
+          const randomExplosionBias = Math.random() * TAU; // Unique directional asymmetry per explosion
+
+          // Colors: primary = ball's current color, mixed with palette colors
           const colors = getColors();
-          for (let i = 0; i < 12; i++) burst(s.ball.y, colors[Math.floor(Math.random() * 4)].hex, 200);
-          cb.sfx(120, .5, 'sawtooth');
+          const ballColHex = (colors[s.ball.col] ? colors[s.ball.col].hex : colors[0].hex);
+          const isReducedMotion = !!(cb.rm && cb.rm());
+
+          let shardCount = DESTROY_SHARD_COUNT;
+          let chunkCount = DESTROY_CHUNK_COUNT;
+          let dustCount = DESTROY_DUST_COUNT;
+          const duration = isReducedMotion ? 0.40 : DESTROY_DURATION;
+          const isSmallScreen = !!(canvas.height && (canvas.height / (canvas.width / W)) < 520);
+
+          if (isReducedMotion) {
+            shardCount = 4;
+            chunkCount = 6;
+            dustCount = 0;
+          } else if (isSmallScreen) {
+            // Adaptive reduction for ultra-compact viewports or low-end
+            dustCount = 16;
+          }
+
+          const parts = [];
+
+          // 1. SHARDS: Large perimeter shards representing fractured ball crust (form the ball's outer rim)
+          for (let i = 0; i < shardCount; i++) {
+            if (parts.length >= DESTROY_MAX_PARTICLES) break;
+            const baseAngle = (i / shardCount) * TAU;
+            const jitter = (Math.random() - 0.5) * (TAU / shardCount) * DESTROY_ANGLE_JITTER;
+            const angle = baseAngle + jitter;
+            const outwardAngle = angle + Math.sin(angle - biasAngle) * 0.28 + Math.cos(angle - randomExplosionBias) * 0.16;
+
+            // Wide uneven speed distribution: ~25% fly noticeably faster
+            const isTurbo = (Math.random() < DESTROY_SPEED_SKEW);
+            const skewMult = isTurbo ? (1.30 + Math.random() * 0.40) : (0.75 + Math.random() * 0.45);
+            const speedLimit = isSmallScreen ? 0.85 : 1.0;
+            const baseSpeed = DESTROY_SHARD_MIN_SPEED + Math.random() * (DESTROY_SHARD_MAX_SPEED - DESTROY_SHARD_MIN_SPEED);
+            const speed = baseSpeed * skewMult * speedLimit;
+
+            // Perimeter offset: start positioned on the outer shell of the ball circle
+            const dist = BALL_RADIUS * (0.65 + Math.random() * 0.35);
+            const startX = impactX + Math.cos(angle) * dist;
+            const startY = impactY + Math.sin(angle) * dist;
+
+            let col = ballColHex;
+            if (Math.random() > 0.65) {
+              const otherIdx = Math.floor(Math.random() * colors.length);
+              col = colors[otherIdx].hex;
+            }
+            col = shiftColorLightness(col, (Math.random() - 0.5) * 0.20);
+
+            // Wide size variation: a few clearly big pieces, many medium, some small
+            const sizeFactor = Math.pow(Math.random(), 1.4);
+            const sizeFrac = DESTROY_SHARD_MIN_SIZE + sizeFactor * (DESTROY_SHARD_MAX_SIZE - DESTROY_SHARD_MIN_SIZE);
+            const radius = BALL_RADIUS * sizeFrac;
+            const maxLife = duration * (0.75 + Math.random() * 0.25);
+            const spinDir = Math.random() > 0.5 ? 1 : -1;
+            const vrot = spinDir * (DESTROY_SPIN_MIN + Math.random() * DESTROY_SPIN_RANGE);
+
+            parts.push({
+              type: 'shard',
+              x: startX,
+              y: startY,
+              startX: startX,
+              startY: startY,
+              vx: Math.cos(outwardAngle) * speed,
+              vy: Math.sin(outwardAngle) * speed,
+              r: radius,
+              baseR: radius,
+              col: col,
+              life: 1.0,
+              maxLife: maxLife,
+              rot: angle, // Initially aligned with perimeter angle of the ball
+              vrot: vrot,
+              delay: isReducedMotion ? 0 : Math.random() * 0.035, // 0 to 35 ms stagger
+              trail: (DESTROY_TRAILS && !isReducedMotion) ? [
+                { x: startX, y: startY },
+                { x: startX, y: startY },
+                { x: startX, y: startY }
+              ] : null,
+              trailCount: 0
+            });
+          }
+
+          // 2. CHUNKS: Medium interior chunks representing ball core (form the ball's inner volume)
+          for (let i = 0; i < chunkCount; i++) {
+            if (parts.length >= DESTROY_MAX_PARTICLES) break;
+            const baseAngle = (i / chunkCount) * TAU;
+            const jitter = (Math.random() - 0.5) * (TAU / chunkCount) * DESTROY_ANGLE_JITTER;
+            const angle = baseAngle + jitter;
+            const outwardAngle = angle + Math.sin(angle - biasAngle) * 0.24 + Math.cos(angle - randomExplosionBias) * 0.16;
+
+            const isTurbo = (Math.random() < DESTROY_SPEED_SKEW);
+            const skewMult = isTurbo ? (1.25 + Math.random() * 0.35) : (0.75 + Math.random() * 0.45);
+            const speedLimit = isSmallScreen ? 0.85 : 1.0;
+            const baseSpeed = DESTROY_CHUNK_MIN_SPEED + Math.random() * (DESTROY_CHUNK_MAX_SPEED - DESTROY_CHUNK_MIN_SPEED);
+            const speed = baseSpeed * skewMult * speedLimit;
+
+            // Core offset: start positioned inside the body of the ball disc
+            const dist = BALL_RADIUS * (0.15 + Math.random() * 0.50);
+            const startX = impactX + Math.cos(angle) * dist;
+            const startY = impactY + Math.sin(angle) * dist;
+
+            let col = ballColHex;
+            if (Math.random() > 0.55) {
+              const otherIdx = Math.floor(Math.random() * colors.length);
+              col = colors[otherIdx].hex;
+            }
+            col = shiftColorLightness(col, (Math.random() - 0.5) * 0.16);
+
+            const sizeFactor = Math.pow(Math.random(), 1.3);
+            const sizeFrac = DESTROY_CHUNK_MIN_SIZE + sizeFactor * (DESTROY_CHUNK_MAX_SIZE - DESTROY_CHUNK_MIN_SIZE);
+            const radius = BALL_RADIUS * sizeFrac;
+            const maxLife = duration * (0.75 + Math.random() * 0.25);
+
+            parts.push({
+              type: 'chunk',
+              x: startX,
+              y: startY,
+              startX: startX,
+              startY: startY,
+              vx: Math.cos(outwardAngle) * speed,
+              vy: Math.sin(outwardAngle) * speed,
+              r: radius,
+              baseR: radius,
+              col: col,
+              life: 1.0,
+              maxLife: maxLife,
+              shape: (i % 2 === 0) ? 'circle' : 'square',
+              delay: isReducedMotion ? 0 : Math.random() * 0.040 // 0 to 40 ms stagger
+            });
+          }
+
+          // 3. DUST / DISPERSION SPARKS: Fine particles dispersed across the entire ball volume
+          for (let i = 0; i < dustCount; i++) {
+            if (parts.length >= DESTROY_MAX_PARTICLES) break;
+            const dAngle = Math.random() * TAU;
+            const dDist = BALL_RADIUS * Math.sqrt(Math.random()) * 0.9;
+            const startX = impactX + Math.cos(dAngle) * dDist;
+            const startY = impactY + Math.sin(dAngle) * dDist;
+
+            const isTurbo = (Math.random() < DESTROY_SPEED_SKEW);
+            const skewMult = isTurbo ? (1.30 + Math.random() * 0.40) : (0.80 + Math.random() * 0.40);
+            const speedLimit = isSmallScreen ? 0.85 : 1.0;
+            const speed = (DESTROY_DUST_MIN_SPEED + Math.random() * (DESTROY_DUST_MAX_SPEED - DESTROY_DUST_MIN_SPEED)) * skewMult * speedLimit;
+
+            const col = shiftColorLightness(ballColHex, 0.35 + Math.random() * 0.50);
+            const sizeFrac = DESTROY_DUST_MIN_SIZE + Math.random() * (DESTROY_DUST_MAX_SIZE - DESTROY_DUST_MIN_SIZE);
+            const radius = BALL_RADIUS * sizeFrac;
+            const maxLife = duration * (0.60 + Math.random() * 0.35);
+
+            parts.push({
+              type: 'dust',
+              x: startX,
+              y: startY,
+              startX: startX,
+              startY: startY,
+              vx: Math.cos(dAngle) * speed,
+              vy: Math.sin(dAngle) * speed,
+              r: radius,
+              baseR: radius,
+              col: col,
+              life: 1.0,
+              maxLife: maxLife,
+              delay: 0 // Dust launches instantly
+            });
+          }
+
+          s.destroyParts = parts;
+
+          // Shockwave Ring & Expanding Flash Disc
+          if (DESTROY_IMPACT_FLASH && !isReducedMotion) {
+            s.destroyFlash = {
+              x: impactX,
+              y: impactY,
+              ringR: BALL_RADIUS * 0.8,
+              ringMaxR: DESTROY_SHOCKWAVE_MAX_RADIUS,
+              discR: BALL_RADIUS * 0.5,
+              discMaxR: DESTROY_FLASH_MAX_RADIUS,
+              life: 1.0,
+              duration: DESTROY_FLASH_DURATION,
+              col: ballColHex
+            };
+          } else {
+            s.destroyFlash = null;
+          }
+        }
+
+        function finalizeGameOver() {
+          if (s.over) return;
+          s.dying = false;
+          s.over = true;
+          s.destroyParts = [];
+          s.destroyFlash = null;
+
           cb.over({
             mode: s.level ? 'level' : 'endless',
             cleared: s.obstaclesCleared,
@@ -1917,6 +3267,10 @@
             milestoneBonus: s.milestoneBonusTotal,
             bonusPoints: s.bonusPoints
           });
+        }
+
+        function die(collisionPoint) {
+          triggerBallDestruction(collisionPoint);
         }
 
         function fx(y, col, r, g) {
@@ -1949,6 +3303,56 @@
         }
 
         const KINDS = {
+          gate: {
+            pass: 20,
+            hit(o, b, e, r, t) {
+              const dy = b.y - o.y;
+              const halfH = (e ? 6 : 8);
+              if (Math.abs(dy) > halfH + r) return false;
+              const pieces = getGateSegments(o);
+              for (let p = 0; p < pieces.length; p++) {
+                const pc = pieces[p];
+                const cx = Math.max(pc.x1, Math.min(0, pc.x2));
+                const cy = Math.max(-halfH, Math.min(dy, halfH));
+                const distSq = cx * cx + (dy - cy) * (dy - cy);
+                if (distSq < r * r && pc.col !== b.col) {
+                  return true;
+                }
+              }
+              return false;
+            },
+            perfect(o, b, e, t) {
+              const ox = (o.rot !== undefined ? o.rot : (o.x !== undefined ? o.x : 0));
+              const p = ((BAR_TOTAL_WIDTH / 2 - ox) % BAR_TOTAL_WIDTH + BAR_TOTAL_WIDTH) % BAR_TOTAL_WIDTH;
+              const targetIdx = (o.cols ? o.cols.indexOf(b.col) : b.col);
+              const segIdx = targetIdx >= 0 ? targetIdx : b.col;
+              const d = ((p - segIdx * BAR_SEGMENT_WIDTH - BAR_SEGMENT_WIDTH / 2) + BAR_TOTAL_WIDTH * 1.5) % BAR_TOTAL_WIDTH - BAR_TOTAL_WIDTH / 2;
+              return Math.abs(d) < BAR_SEGMENT_WIDTH * 0.25;
+            },
+            draw(c, o, b, colors, bgCol, opt) {
+              const halfH = BAR_THICKNESS / 2;
+              const pieces = getGateSegments(o);
+              const k = canvas.width / W;
+              const snapX = v => Math.round((v + W / 2) * k) / k - W / 2;
+              for (let p = 0; p < pieces.length; p++) {
+                const pc = pieces[p];
+                const sx1 = snapX(pc.x1);
+                const sx2 = snapX(pc.x2);
+                c.fillStyle = colors[pc.col].hex;
+                c.fillRect(sx1, -halfH, sx2 - sx1, BAR_THICKNESS);
+              }
+              if (DEBUG_COLLISION) {
+                c.save();
+                c.lineWidth = 1;
+                for (let p = 0; p < pieces.length; p++) {
+                  const pc = pieces[p];
+                  c.strokeStyle = (pc.col === b.col ? '#00FF00' : '#FF0000');
+                  c.strokeRect(pc.x1, -halfH, pc.x2 - pc.x1, BAR_THICKNESS);
+                }
+                c.restore();
+              }
+            }
+          },
           ringH: {
             pass: 132,
             hit(o, b, e, r, t) {
@@ -2211,6 +3615,310 @@
               }
               c.restore();
             }
+          },
+          cross: {
+            pass: 124,
+            hit(o, b, e, r, t) {
+              const geom = computeCrossGeometry(BALL_RADIUS, o.scale || 1, e);
+              const s = geom.innerOffset;
+              const h = geom.halfThickness;
+              const startR = s + h;
+              const endR = geom.outerRadius - h;
+              const threshold = (e ? r * 0.70 : r * 0.70) + h;
+
+              const rot = o.rot;
+              const cosA = Math.cos(rot);
+              const sinA = Math.sin(rot);
+
+              const bx = (b.x !== undefined ? b.x : W / 2) - W / 2;
+              const by = b.y - o.y;
+
+              // Transform ball position into obstacle local coordinate space
+              const lx = bx * cosA + by * sinA;
+              const ly = -bx * sinA + by * cosA;
+
+              // Fast central circle clearance rejection:
+              // If ball is strictly inside the central opening, it cannot touch any arm
+              if (s > r && (lx * lx + ly * ly) < (s - r) * (s - r)) {
+                return false;
+              }
+
+              // Circle-vs-capsule collision for each of the 4 symmetrical arms
+              for (let i = 0; i < 4; i++) {
+                const armCol = o.cols ? o.cols[i] : i;
+                if (armCol === b.col) continue; // Same color passes safely
+
+                let distSq;
+                if (i === 0) {
+                  // Arm 0: segment along +X from startR to endR, y = 0
+                  const cx = Math.max(startR, Math.min(endR, lx));
+                  const ddx = lx - cx, ddy = ly;
+                  distSq = ddx * ddx + ddy * ddy;
+                } else if (i === 1) {
+                  // Arm 1: segment along +Y from startR to endR, x = 0
+                  const cy = Math.max(startR, Math.min(endR, ly));
+                  const ddx = lx, ddy = ly - cy;
+                  distSq = ddx * ddx + ddy * ddy;
+                } else if (i === 2) {
+                  // Arm 2: segment along -X from -endR to -startR, y = 0
+                  const cx = Math.max(-endR, Math.min(-startR, lx));
+                  const ddx = lx - cx, ddy = ly;
+                  distSq = ddx * ddx + ddy * ddy;
+                } else {
+                  // Arm 3: segment along -Y from -endR to -startR, x = 0
+                  const cy = Math.max(-endR, Math.min(-startR, ly));
+                  const ddx = lx, ddy = ly - cy;
+                  distSq = ddx * ddx + ddy * ddy;
+                }
+
+                if (distSq < threshold * threshold) {
+                  return true; // Collision with non-matching arm!
+                }
+              }
+              return false;
+            },
+            perfect(o, b, e, t) {
+              return true;
+            },
+            draw(c, o, b, colors, bgCol, opt) {
+              const isEasy = !!(opt && opt.easy);
+              const geom = computeCrossGeometry(BALL_RADIUS, o.scale || 1, isEasy);
+              const s = geom.innerOffset;
+              const h = geom.halfThickness;
+              const startR = s + h;
+              const endR = geom.outerRadius - h;
+              const t = geom.armThickness;
+
+              c.save();
+              c.rotate(o.rot);
+
+              c.lineWidth = t;
+              c.lineCap = 'round';
+
+              for (let i = 0; i < 4; i++) {
+                const colIdx = o.cols ? o.cols[i] : i;
+                c.strokeStyle = colors[colIdx].hex;
+
+                const ang = i * QT;
+                const cosI = Math.cos(ang);
+                const sinI = Math.sin(ang);
+
+                c.beginPath();
+                c.moveTo(cosI * startR, sinI * startR);
+                c.lineTo(cosI * endR, sinI * endR);
+                c.stroke();
+              }
+
+              if (DEBUG_CROSS_COLLISION || DEBUG_CROSS_CENTER) {
+                c.save();
+                c.lineWidth = 1;
+                for (let i = 0; i < 4; i++) {
+                  const colIdx = o.cols ? o.cols[i] : i;
+                  const isMatch = (b && colIdx === b.col);
+                  c.strokeStyle = isMatch ? '#25E27A' : '#FF3B30';
+
+                  const ang = i * QT;
+                  const cosI = Math.cos(ang);
+                  const sinI = Math.sin(ang);
+
+                  // Centerline
+                  c.beginPath();
+                  c.moveTo(cosI * startR, sinI * startR);
+                  c.lineTo(cosI * endR, sinI * endR);
+                  c.stroke();
+
+                  // Inner & outer capsule end caps
+                  c.beginPath();
+                  c.arc(cosI * startR, sinI * startR, h, 0, TAU);
+                  c.stroke();
+                  c.beginPath();
+                  c.arc(cosI * endR, sinI * endR, h, 0, TAU);
+                  c.stroke();
+                }
+
+                // Central free circle of radius innerOffset
+                c.strokeStyle = '#00E5FF';
+                c.setLineDash([4, 4]);
+                c.beginPath();
+                c.arc(0, 0, s, 0, TAU);
+                c.stroke();
+
+                // MIN_CENTER_GAP circle for reference
+                c.strokeStyle = 'rgba(255, 235, 59, 0.6)';
+                c.setLineDash([2, 2]);
+                c.beginPath();
+                c.arc(0, 0, MIN_CENTER_GAP * (o.scale || 1), 0, TAU);
+                c.stroke();
+                c.setLineDash([]);
+
+                if (DEBUG_CROSS_CENTER) {
+                  c.fillStyle = '#FFFFFF';
+                  c.font = '10px monospace';
+                  c.textAlign = 'center';
+                  c.fillText(
+                    `innerOffset: ${s.toFixed(1)}px (min: ${(MIN_CENTER_GAP * (o.scale || 1)).toFixed(1)}px)`,
+                    0,
+                    -s - 8
+                  );
+                }
+                c.restore();
+              }
+
+              c.restore();
+            }
+          },
+          diamond: {
+            pass: (o) => (o && o.R ? Math.round(computeSquareGeometry(BALL_RADIUS, o.scale || 1).maxReach + 14) : 145),
+            hit(o, b, e, r, t) {
+              const bx = (b.x !== undefined ? b.x : W / 2) - W / 2;
+              const by = b.y - o.y;
+              const geom = computeSquareGeometry(BALL_RADIUS, o.scale || 1, e);
+              const maxExt = geom.maxReach + r;
+
+              // Fast circular bound rejection
+              if (bx * bx + by * by > maxExt * maxExt) {
+                return false;
+              }
+
+              const sides = getSquareSides(o, e);
+              let hasMatchingOverlap = false;
+              let maxMismatchedPenetration = 0;
+
+              for (let i = 0; i < 4; i++) {
+                const side = sides[i];
+                const p1 = side.p1;
+                const p2 = side.p2;
+                const vx = p2.x - p1.x;
+                const vy = p2.y - p1.y;
+                const l2 = vx * vx + vy * vy;
+                const u = Math.max(0, Math.min(1, ((bx - p1.x) * vx + (by - p1.y) * vy) / l2));
+                const cx = p1.x + u * vx;
+                const cy = p1.y + u * vy;
+                const ddx = bx - cx;
+                const ddy = by - cy;
+                const distSq = ddx * ddx + ddy * ddy;
+                const contactDist = r + side.halfThickness;
+
+                if (distSq < contactDist * contactDist) {
+                  const dist = Math.sqrt(distSq);
+                  const penetration = contactDist - dist;
+
+                  if (side.col === b.col) {
+                    hasMatchingOverlap = true;
+                  } else {
+                    if (penetration > maxMismatchedPenetration) {
+                      maxMismatchedPenetration = penetration;
+                    }
+                  }
+                }
+              }
+
+              let isFatal = false;
+              if (maxMismatchedPenetration <= 0) {
+                isFatal = false;
+              } else if (hasMatchingOverlap) {
+                // Near corner/junction touching both matching and mismatched side:
+                // Fatal ONLY if mismatched penetration exceeds CORNER_GRACE
+                isFatal = maxMismatchedPenetration > CORNER_GRACE;
+              } else {
+                isFatal = true;
+              }
+
+              if (DEBUG_SQUARE_COLLISION && (hasMatchingOverlap || maxMismatchedPenetration > 0)) {
+                if (!o._lastDbgLog || t - o._lastDbgLog > 0.25) {
+                  o._lastDbgLog = t;
+                  console.log('[DEBUG_SQUARE_COLLISION] Ball col:', b.col,
+                    'Matching:', hasMatchingOverlap,
+                    'Mismatched pen:', maxMismatchedPenetration.toFixed(2),
+                    'Grace:', CORNER_GRACE.toFixed(2),
+                    'Result:', isFatal ? 'FATAL' : 'SAFE');
+                }
+              }
+
+              return isFatal;
+            },
+            perfect(o, b, e, t) {
+              return true;
+            },
+            draw(c, o, b, colors, bgCol, opt) {
+              const isEasy = !!(opt && opt.easy);
+              const sides = getSquareSides(o, isEasy);
+              c.lineWidth = sides[0].thickness;
+              c.lineCap = 'round';
+
+              for (let i = 0; i < 4; i++) {
+                const side = sides[i];
+                const colHex = (colors && colors[side.col]) ? colors[side.col].hex : PALETTES.neon.colors[side.col].hex;
+                c.strokeStyle = colHex;
+                c.beginPath();
+                c.moveTo(side.p1.x, side.p1.y);
+                c.lineTo(side.p2.x, side.p2.y);
+                c.stroke();
+              }
+
+              if (DEBUG_SQUARE_COLLISION || DEBUG_SQUARE_GAP) {
+                c.save();
+                c.lineWidth = 1;
+                for (let i = 0; i < 4; i++) {
+                  const side = sides[i];
+                  const isMatch = (b && side.col === b.col);
+                  c.strokeStyle = isMatch ? '#25E27A' : '#FF3B30';
+
+                  // Centerline
+                  c.beginPath();
+                  c.moveTo(side.p1.x, side.p1.y);
+                  c.lineTo(side.p2.x, side.p2.y);
+                  c.stroke();
+
+                  // Capsule end cap circles
+                  c.beginPath();
+                  c.arc(side.p1.x, side.p1.y, side.halfThickness, 0, TAU);
+                  c.stroke();
+                  c.beginPath();
+                  c.arc(side.p2.x, side.p2.y, side.halfThickness, 0, TAU);
+                  c.stroke();
+
+                  // Corner grace circle
+                  c.strokeStyle = 'rgba(255, 235, 59, 0.7)';
+                  c.setLineDash([2, 2]);
+                  c.beginPath();
+                  c.arc(side.p1.x, side.p1.y, side.halfThickness + CORNER_GRACE, 0, TAU);
+                  c.stroke();
+                  c.setLineDash([]);
+                }
+
+                if (DEBUG_SQUARE_GAP) {
+                  const geom = computeSquareGeometry(BALL_RADIUS, o.scale || 1, isEasy);
+                  // Inscribed circle of radius innerHalf (the guaranteed free interior area)
+                  c.lineWidth = 1.5;
+                  c.strokeStyle = '#00E5FF';
+                  c.setLineDash([4, 4]);
+                  c.beginPath();
+                  c.arc(0, 0, geom.innerHalf, 0, TAU);
+                  c.stroke();
+                  c.setLineDash([]);
+
+                  // Inscribed circle of MIN_INNER_HALF_SQUARE for reference
+                  c.strokeStyle = 'rgba(255, 235, 59, 0.6)';
+                  c.setLineDash([2, 2]);
+                  c.beginPath();
+                  c.arc(0, 0, MIN_INNER_HALF_SQUARE * (o.scale || 1), 0, TAU);
+                  c.stroke();
+                  c.setLineDash([]);
+
+                  // Text note of innerHalf versus MIN_INNER_HALF_SQUARE
+                  c.fillStyle = '#FFFFFF';
+                  c.font = '10px monospace';
+                  c.textAlign = 'center';
+                  c.fillText(
+                    `innerHalf: ${geom.innerHalf.toFixed(1)}px (min: ${(MIN_INNER_HALF_SQUARE * (o.scale || 1)).toFixed(1)}px)`,
+                    0,
+                    -geom.innerHalf - 8
+                  );
+                }
+                c.restore();
+              }
+            }
           }
         };
         KINDS.rH = KINDS.ringH;
@@ -2219,6 +3927,136 @@
         KINDS.w = KINDS.swing;
         KINDS.s = KINDS.shutter;
         KINDS.o = KINDS.orbit;
+        KINDS.g = KINDS.gate;
+        KINDS.c = KINDS.cross;
+        KINDS.d = KINDS.diamond;
+        KINDS.square = KINDS.diamond;
+
+        // 1. Dotted Circle Ring
+        KINDS.dotRing = {
+          pass: 134,
+          hit(o, b, e, r, t) {
+            const { dots } = getDotRingDots(o, BR);
+            return testDottedHit(dots, b, e, r, b.y - o.y);
+          },
+          perfect(o, b, e, t) {
+            const ang = norm(Math.atan2(b.y - o.y, 0) - o.rot);
+            const d = Math.abs(((ang - (b.col + 0.5) * QT) + 3 * Math.PI) % TAU - Math.PI);
+            return d < 0.22 * QT;
+          },
+          draw(c, o, b, colors, bgCol, opts) {
+            const { geom, dots } = getDotRingDots(o, BR);
+            drawBatchedDots(c, dots, colors);
+            if (DEBUG_NEW_OBSTACLES) {
+              drawDebugDottedObstacle(c, geom, dots, b, colors, o, opts && opts.nextObs);
+            }
+          }
+        };
+        KINDS['dot-ring'] = KINDS.dotRing;
+        KINDS.dR = KINDS.dotRing;
+        KINDS.dr = KINDS.dotRing;
+
+        // 2. Dotted Square
+        KINDS.dotSquare = {
+          pass: 134,
+          hit(o, b, e, r, t) {
+            const { dots } = getDotSquareDots(o, BR);
+            return testDottedHit(dots, b, e, r, b.y - o.y);
+          },
+          perfect(o, b, e, t) {
+            const ang = norm(Math.atan2(b.y - o.y, 0) - o.rot);
+            const d = Math.abs(((ang - (b.col * QT)) + 3 * Math.PI) % TAU - Math.PI);
+            return d < 0.22 * QT;
+          },
+          draw(c, o, b, colors, bgCol, opts) {
+            const { geom, dots } = getDotSquareDots(o, BR);
+            drawBatchedDots(c, dots, colors);
+            if (DEBUG_NEW_OBSTACLES) {
+              drawDebugDottedObstacle(c, geom, dots, b, colors, o, opts && opts.nextObs);
+            }
+          }
+        };
+        KINDS['dot-square'] = KINDS.dotSquare;
+        KINDS.dS = KINDS.dotSquare;
+        KINDS.ds = KINDS.dotSquare;
+
+        // 3. Dotted Triangle
+        KINDS.dotTriangle = {
+          pass: 165,
+          hit(o, b, e, r, t) {
+            const { dots } = getDotTriangleDots(o, BR);
+            return testDottedHit(dots, b, e, r, b.y - o.y);
+          },
+          perfect(o, b, e, t) {
+            const ang = norm(Math.atan2(b.y - o.y, 0) - o.rot);
+            const colIdx = o.cols ? o.cols.indexOf(b.col) : 0;
+            const targetAng = (colIdx >= 0 ? colIdx : 0) * (TAU / 3);
+            const d = Math.abs(((ang - targetAng) + 3 * Math.PI) % TAU - Math.PI);
+            return d < 0.25;
+          },
+          draw(c, o, b, colors, bgCol, opts) {
+            const { geom, dots } = getDotTriangleDots(o, BR);
+            drawBatchedDots(c, dots, colors);
+            if (DEBUG_NEW_OBSTACLES) {
+              drawDebugDottedObstacle(c, geom, dots, b, colors, o, opts && opts.nextObs);
+            }
+          }
+        };
+        KINDS['dot-triangle'] = KINDS.dotTriangle;
+        KINDS.dT = KINDS.dotTriangle;
+        KINDS.dt = KINDS.dotTriangle;
+
+        // 4. Solid Triangle
+        KINDS.solidTriangle = {
+          pass: 165,
+          hit(o, b, e, r, t) {
+            const { bars } = getSolidTriangleBars(o, BR);
+            return testSolidBarsHit(bars, b, e, r, b.y - o.y);
+          },
+          perfect(o, b, e, t) {
+            const ang = norm(Math.atan2(b.y - o.y, 0) - o.rot);
+            const colIdx = o.cols ? o.cols.indexOf(b.col) : 0;
+            const targetAng = (colIdx >= 0 ? colIdx : 0) * (TAU / 3);
+            const d = Math.abs(((ang - targetAng) + 3 * Math.PI) % TAU - Math.PI);
+            return d < 0.25;
+          },
+          draw(c, o, b, colors, bgCol, opts) {
+            const { geom, bars } = getSolidTriangleBars(o, BR);
+            drawLayeredBars(c, bars, colors);
+            if (DEBUG_NEW_OBSTACLES) {
+              drawDebugSolidObstacle(c, geom, bars, b, colors, o, opts && opts.nextObs);
+            }
+          }
+        };
+        KINDS['solid-triangle'] = KINDS.solidTriangle;
+        KINDS.sT = KINDS.solidTriangle;
+        KINDS.st = KINDS.solidTriangle;
+
+        // 5. Solid Hexagon
+        KINDS.solidHexagon = {
+          pass: 134,
+          hit(o, b, e, r, t) {
+            const { bars } = getSolidHexagonBars(o, BR);
+            return testSolidBarsHit(bars, b, e, r, b.y - o.y);
+          },
+          perfect(o, b, e, t) {
+            const ang = norm(Math.atan2(b.y - o.y, 0) - o.rot);
+            const colIdx = o.cols ? o.cols.indexOf(b.col) : 0;
+            const targetAng = (colIdx >= 0 ? colIdx : 0) * (TAU / 6);
+            const d = Math.abs(((ang - targetAng) + 3 * Math.PI) % TAU - Math.PI);
+            return d < 0.25;
+          },
+          draw(c, o, b, colors, bgCol, opts) {
+            const { geom, bars } = getSolidHexagonBars(o, BR);
+            drawLayeredBars(c, bars, colors);
+            if (DEBUG_NEW_OBSTACLES) {
+              drawDebugSolidObstacle(c, geom, bars, b, colors, o, opts && opts.nextObs);
+            }
+          }
+        };
+        KINDS['solid-hexagon'] = KINDS.solidHexagon;
+        KINDS.sH = KINDS.solidHexagon;
+        KINDS.sh = KINDS.solidHexagon;
 
         function hit(o) {
           const K = KINDS[o.type] || KINDS[o.kind];
@@ -2229,45 +4067,16 @@
             const ang = norm(Math.atan2(dy, 0) - o.rot), d = ((ang - (b.col + .5) * QT) + 3 * Math.PI) % TAU - Math.PI;
             return Math.abs(d) > QT / 2 + (e ? .45 : .28);
           }
-          if (o.type == 'cross') {
-            const innerR = 40, outerR = 115;
-            const hw = (e ? 5 : 6.5) + r * 0.7;
-            for (let k = 0; k < 4; k++) {
-              const a = o.rot + k * QT, t = dy * Math.sin(a), sv = -dy * Math.cos(a);
-              if (t > innerR - r && t < outerR + r && Math.abs(sv) < hw && k != b.col) return true;
-            }
-            return false;
+          if (o.type == 'cross' || o.kind == 'c') {
+            return KINDS.cross.hit(o, b, e, r, s.t);
           }
-          if (o.type == 'diamond') {
-            if (Math.abs(dy) > o.R + 25) return false;
-            if (Math.hypot(0, dy) < (e ? 44 : 38)) return false;
-            const hw = (e ? 6 : 8) + r;
-            let hitDanger = false;
-            let nearMatching = false;
-            for (let k = 0; k < 4; k++) {
-              const a1 = o.rot + k * QT, a2 = o.rot + (k + 1) * QT;
-              const x1 = o.R * Math.cos(a1), y1 = o.R * Math.sin(a1);
-              const x2 = o.R * Math.cos(a2), y2 = o.R * Math.sin(a2);
-              const dx = x2 - x1, dyseg = y2 - y1;
-              const l2 = dx * dx + dyseg * dyseg;
-              const u = Math.max(0, Math.min(1, ((0 - x1) * dx + (dy - y1) * dyseg) / l2));
-              const cx = x1 + u * dx, cy = y1 + u * dyseg;
-              const dist = Math.hypot(0 - cx, dy - cy);
-              if (k === b.col) {
-                if (dist < hw + (e ? 16 : 10)) nearMatching = true;
-              } else {
-                if (dist < hw) hitDanger = true;
-              }
-            }
-            if (nearMatching) return false;
-            return hitDanger;
-          }
-          if (Math.abs(dy) < (e ? 6 : 8) + r) {
-            const p = ((W / 2 - o.rot) % 360 + 360) % 360, d = ((p - b.col * 90 - 45) + 540) % 360 - 180;
-            return Math.abs(d) > 45 + (e ? 34 : 20);
+          if (o.type == 'diamond' || o.kind == 'd' || o.type == 'square' || o.kind == 'square') {
+            return KINDS.diamond.hit(o, b, e, r, s.t);
           }
           return false;
         }
+
+        
 
         function checkProgress(bestHeight) {
           MILESTONES.forEach(m => {
@@ -2279,7 +4088,7 @@
               cb.score(s.score);
               addPopup(W / 2, s.ball.y - 25, '+' + m.bonus + ' MILESTONE!', '#FFD447', 1.2);
               cb.milestone({ text: '★ ' + m.label + ' (+' + m.bonus + ' PTS)', type: 'milestone' });
-              cb.chord([[523, 0.12], [659, 0.12], [784, 0.15], [1046, 0.2]], 'triangle');
+              cb.chord([[523, 0.12], [659, 0.12], [784, 0.15], [1046, 0.3]], 'triangle');
             }
           });
 
@@ -2312,12 +4121,313 @@
         function update(dt) {
           const b = s.ball, colors = getColors();
           s.t += dt;
+          const k = canvas.width / W;
+          const viewH = canvas.height / k;
 
-          const mv = b.mt < 1;
-          if (b.mt < 1) {
-            b.mt = Math.min(1, b.mt + dt / MOVET);
-            const ease = b.mt * b.mt * (3 - 2 * b.mt);
-            b.y = b.from + (b.to - b.from) * ease;
+          // If dying, update destruction animation and freeze all gameplay
+          if (s.dying) {
+            s.dyingTimer += dt;
+            const isReducedMotion = !!(cb.rm && cb.rm());
+            const animDuration = isReducedMotion ? 0.40 : DESTROY_DURATION;
+            const inHitStop = (DESTROY_HIT_STOP && !isReducedMotion && s.dyingTimer < DESTROY_HIT_STOP_DURATION);
+
+            // Shockwave ring & soft flash disc update
+            if (s.destroyFlash) {
+              const fProg = Math.min(1, s.dyingTimer / s.destroyFlash.duration);
+              s.destroyFlash.life = Math.max(0, 1 - fProg);
+              const easeOut = 1 - Math.pow(1 - fProg, 3);
+              s.destroyFlash.ringR = BALL_RADIUS * 0.6 + (s.destroyFlash.ringMaxR - BALL_RADIUS * 0.6) * easeOut;
+              s.destroyFlash.discR = BALL_RADIUS * 0.4 + (s.destroyFlash.discMaxR - BALL_RADIUS * 0.4) * easeOut;
+              if (s.destroyFlash.life <= 0) {
+                s.destroyFlash = null;
+              }
+            }
+
+            // Debris particles update (starts immediately or after brief hit-stop)
+            if (!inHitStop) {
+              const dragMult = Math.pow(DESTROY_DRAG, dt * 60);
+              const hitStopOffset = (DESTROY_HIT_STOP && !isReducedMotion) ? DESTROY_HIT_STOP_DURATION : 0;
+              const activeTimer = s.dyingTimer - hitStopOffset;
+
+              for (let i = 0; i < s.destroyParts.length; i++) {
+                const p = s.destroyParts[i];
+                if (activeTimer < p.delay) continue; // Waiting for organic staggered start
+
+                // Record shard trailing afterimages
+                if (p.trail) {
+                  p.trail[2].x = p.trail[1].x; p.trail[2].y = p.trail[1].y;
+                  p.trail[1].x = p.trail[0].x; p.trail[1].y = p.trail[0].y;
+                  p.trail[0].x = p.x;          p.trail[0].y = p.y;
+                  if (p.trailCount < 3) p.trailCount++;
+                }
+
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+                p.vx *= dragMult;
+                p.vy *= dragMult;
+
+                if (DESTROY_GRAVITY) {
+                  p.vy += DESTROY_GRAVITY * dt;
+                }
+
+                if (p.vrot) {
+                  p.rot += p.vrot * dt;
+                  p.vrot *= dragMult;
+                }
+
+                const age = activeTimer - p.delay;
+                const prog = Math.min(1, Math.max(0, age / p.maxLife));
+
+                // Hold full size for the first DESTROY_SIZE_HOLD fraction of lifetime, then smoothly ease down to exactly zero
+                let sizeScale = 1.0;
+                if (prog > DESTROY_SIZE_HOLD) {
+                  const shrinkProg = (prog - DESTROY_SIZE_HOLD) / (1 - DESTROY_SIZE_HOLD);
+                  sizeScale = Math.pow(1 - shrinkProg, 2.2);
+                }
+
+                // Smooth quadratic alpha fade out
+                const alphaScale = Math.pow(1 - prog, 2.0);
+                p.life = Math.max(0, alphaScale);
+                p.r = Math.max(0, p.baseR * sizeScale);
+
+                // Cull pieces that have flown completely off the screen
+                if (Math.abs(p.x - W / 2) > W * 1.5 || (p.y - s.cam < -viewH * 0.5) || (p.y - s.cam > viewH * 1.5)) {
+                  p.life = 0;
+                  p.r = 0;
+                }
+              }
+            }
+
+            if (s.dyingTimer >= animDuration) {
+              finalizeGameOver();
+            }
+            return;
+          }
+
+          // Color transition countdown & squash recovery
+          if (b.transT > 0) b.transT = Math.max(0, b.transT - dt);
+          if (b.squash > 0) b.squash = Math.max(0, b.squash - dt * 2.5);
+
+          // Continuous obstacle rotation
+          s.obs.forEach(o => {
+            o.rot += o.spd * dt;
+            if (o.type === 'cross' || o.kind === 'c' || o.type === 'diamond' || o.kind === 'd' || o.type === 'square' || o.kind === 'square' ||
+                o.type === 'dotRing' || o.kind === 'dR' || o.type === 'dotSquare' || o.kind === 'dS' ||
+                o.type === 'dotTriangle' || o.kind === 'dT' || o.type === 'solidTriangle' || o.kind === 'sT' ||
+                o.type === 'solidHexagon' || o.kind === 'sH') {
+              o.rot = norm(o.rot);
+            }
+            o.x = o.rot;
+          });
+
+          if (s.started && !s.over && !s.won && !s.dying) {
+            const phys = s.phys || getLivePhysics(viewH);
+
+            if (b.y !== b.spawnY || b.vy !== 0) {
+              b.isGrounded = false;
+            }
+
+            if (b.isGrounded) {
+              b.x = b.spawnX;
+              b.y = b.spawnY;
+              b.vy = 0;
+
+              // Check obstacle collisions at resting spawn position
+              for (const o of s.obs) {
+                const hh = hit(o);
+                if (s.ign && s.ign.has(o.id)) {
+                  if (!hh) s.ign.delete(o.id);
+                } else if (hh) {
+                  if (s.shields > 0) {
+                    s.shields--;
+                    s.shieldsUsed = (s.shieldsUsed || 0) + 1;
+                    s.inv = 1.0;
+                    s.flash = 0.3;
+                    addPopup(W / 2, s.ball.y - 20, 'SHIELD DEFLECT', '#FFD447', 1.1);
+                    cb.sfx(280, .25, 'sawtooth');
+                    for (let i = 0; i < 10; i++) burst(s.ball.y, '#FFD447', 180);
+                  } else if (s.inv <= 0) {
+                    die();
+                    break;
+                  }
+                }
+              }
+            } else {
+              // Apply continuous gravity and clamp velocities
+              const prevVy = b.vy;
+              b.vy += phys.gravity * dt;
+              if (b.vy < phys.jumpVelocity) b.vy = phys.jumpVelocity;
+              if (b.vy > phys.maxFallSpeed) b.vy = phys.maxFallSpeed;
+
+              // Velocity-Verlet midpoint integration for exact frame-rate independence (60Hz / 90Hz / 120Hz)
+              const totalDy = ((prevVy + b.vy) * 0.5) * dt;
+              const maxSubStep = BALL_RADIUS * 0.5;
+              const numSteps = Math.max(1, Math.ceil(Math.abs(totalDy) / maxSubStep));
+              const subDy = totalDy / numSteps;
+
+              for (let step = 0; step < numSteps; step++) {
+                b.y += subDy;
+
+                // Top boundary clamp: prevent going above top of screen, set upward velocity to 0
+                const screenTop = s.cam;
+                if (b.y - BALL_RADIUS <= screenTop) {
+                  b.y = screenTop + BALL_RADIUS;
+                  if (b.vy < 0) {
+                    b.vy = 0;
+                    b.squash = 0.25;
+                  }
+                }
+
+                // Bottom boundary safety net: failsafe if ball has dropped far below resting floor and touches screen bottom
+                const screenBottom = s.cam + viewH;
+                if (b.y > b.spawnY + 50 && b.y + BALL_RADIUS >= screenBottom) {
+                  die();
+                  break;
+                }
+
+                // SPAWN-POINT RESTING FLOOR / LANDING CLAMP:
+                // When falling downward (vy >= 0), if ball reaches or exceeds spawnY:
+                const landedThisStep = (b.vy >= 0 && b.y >= b.spawnY);
+                if (landedThisStep) {
+                  b.y = b.spawnY;
+                  b.vy = 0;
+                  b.isGrounded = true;
+                  if (b.squash <= 0.05) b.squash = 0.12; // subtle landing squash
+                }
+
+                // Obstacle collision & passing checks
+                for (const o of s.obs) {
+                  const hh = hit(o);
+                  if (s.ign && s.ign.has(o.id)) {
+                    if (!hh) s.ign.delete(o.id);
+                  } else if (hh) {
+                    if (s.shields > 0) {
+                      s.shields--;
+                      s.shieldsUsed = (s.shieldsUsed || 0) + 1;
+                      s.inv = 1.0;
+                      s.flash = 0.3;
+                      addPopup(W / 2, s.ball.y - 20, 'SHIELD DEFLECT', '#FFD447', 1.1);
+                      cb.sfx(280, .25, 'sawtooth');
+                      for (let i = 0; i < 10; i++) burst(s.ball.y, '#FFD447', 180);
+                    } else if (s.inv <= 0) {
+                      die();
+                      break;
+                    }
+                  }
+
+                  const K = KINDS[o.type] || KINDS[o.kind];
+                  const passOffset = K ? (typeof K.pass === 'function' ? K.pass(o) : K.pass) : (o.type == 'ring' ? o.R + 14 : o.type == 'cross' ? 122 : o.type == 'diamond' ? o.R + 20 : 20);
+                  const passY = o.y - passOffset;
+                  if (!o.done && b.y < passY) {
+                    o.done = true;
+                    s.obstaclesCleared++;
+                    if (s.level && cb.progress) {
+                      cb.progress({ cleared: s.obstaclesCleared, total: s.level.total });
+                    }
+
+                    let isPerfect = false;
+                    if (K) {
+                      isPerfect = K.perfect(o, b, cb.opt().easy, s.t);
+                    } else if (o.type === 'ring') {
+                      const ang = norm(Math.atan2(b.y - o.y, 0) - o.rot);
+                      const d = ((ang - (b.col + 0.5) * QT) + 3 * Math.PI) % TAU - Math.PI;
+                      isPerfect = Math.abs(d) < QT * 0.22;
+                    } else {
+                      isPerfect = true;
+                    }
+
+                    if (isPerfect) {
+                      s.perfectPasses = (s.perfectPasses || 0) + 1;
+                      s.score += 15;
+                      s.bonusPoints += 5;
+                      cb.score(s.score);
+                      addPopup(W / 2, o.y, 'PERFECT +15', '#25E27A', 1.1);
+                      fx(o.y, '#25E27A', 20, 80);
+                      cb.chord([[523, 0.1], [659, 0.1], [784, 0.12], [1046, 0.2]], 'triangle');
+                    } else {
+                      s.score += 10;
+                      cb.score(s.score);
+                      addPopup(W / 2, o.y, '+10', '#FFD447', 0.9);
+                      fx(o.y, '#F7F8FF', 16, 60);
+                      cb.sfx(660, .1, 'triangle');
+                    }
+                  }
+                }
+
+                if (s.over || s.dying) break;
+
+                // Color Switch Orbs
+                s.items.forEach(it => {
+                  if (!it.got && !s.over && !s.won && !s.dying && Math.abs(b.y - it.y) < BALL_RADIUS + 18) {
+                    it.got = true;
+                    s.itemsCollected++;
+                    s.bonusPoints += 5;
+                    s.score += 5;
+                    cb.score(s.score);
+                    let n;
+                    if (s.level && s.level.def) {
+                      if (s.level.def.orbs === 'cycle') {
+                        n = (b.col + 1) % 4;
+                      } else {
+                        do n = Math.floor(Math.random() * 4); while (n == b.col);
+                      }
+                    } else {
+                      do n = Math.floor(Math.random() * 4); while (n == b.col);
+                    }
+                    b.oldCol = b.col;
+                    b.col = n; // Immediate switch for fair collision
+                    b.transT = 0.20; // 200ms smooth visual transition
+                    b.transMax = 0.20;
+                    s.pop = 0.35;
+                    s.flash = 0.25;
+                    const upcomingObs = s.obs.filter(o => o.y < it.y).sort((a, b) => b.y - a.y)[0];
+                    if (upcomingObs) {
+                      ensureUpcomingPassableTiming(upcomingObs, n);
+                    }
+                    addPopup(W / 2, it.y, '+5 COLOR', colors[n].hex, 1.0);
+                    fx(it.y, colors[n].hex, 10, 90);
+                    cb.sfx(880, .12, 'square');
+                  }
+                });
+
+                // Shield Pickups
+                s.shieldItems.forEach(it => {
+                  if (!it.got && !s.over && !s.won && !s.dying && Math.abs(b.y - it.y) < BALL_RADIUS + 18) {
+                    it.got = true;
+                    s.shields = Math.min(2, (s.shields || 0) + 1);
+                    addPopup(W / 2, it.y, 'SHIELD UP', '#20D9FF', 1.1);
+                    fx(it.y, '#20D9FF', 14, 80);
+                    cb.chord([[440, 0.1], [554, 0.1], [659, 0.12], [880, 0.2]], 'triangle');
+                  }
+                });
+
+                // Level Win Check
+                if (s.level && !s.over && !s.won && !s.dying && b.y <= s.level.finishY) {
+                  s.won = true;
+                  const isPractice = cb.opt().practice;
+                  if (!isPractice) {
+                    s.score += 50;
+                    cb.score(s.score);
+                  }
+                  cb.chord([[523, 0.12], [659, 0.12], [784, 0.15], [1046, 0.3]], 'triangle');
+                  if (cb.win) {
+                    cb.win({
+                      score: s.score,
+                      obstacles: s.obstaclesCleared,
+                      perfectPasses: s.perfectPasses || 0,
+                      items: s.itemsCollected,
+                      shieldsUsed: s.shieldsUsed || 0,
+                      total: s.level.total,
+                      levelId: s.level.def.id,
+                      isPractice
+                    });
+                  }
+                  break;
+                }
+
+                if (landedThisStep || b.isGrounded) break;
+              }
+            }
           }
 
           const currentClimbedUnits = Math.max(0, Math.floor(-b.y * UNITS_PER_PX));
@@ -2329,147 +4439,26 @@
             }
           }
 
-          s.obs.forEach(o => {
-            o.rot += o.spd * dt;
-            if (s.started && !s.over && !s.won) {
-              const hh = mv && hit(o);
-              if (s.ign && s.ign.has(o.id)) {
-                if (!hh) s.ign.delete(o.id);
-              } else if (hh) {
-                if (s.shields > 0) {
-                  s.shields--;
-                  s.shieldsUsed = (s.shieldsUsed || 0) + 1;
-                  s.inv = 1.0;
-                  s.flash = 0.3;
-                  addPopup(W / 2, s.ball.y - 20, 'SHIELD DEFLECT', '#FFD447', 1.1);
-                  cb.sfx(280, .25, 'sawtooth');
-                  for (let i = 0; i < 10; i++) burst(s.ball.y, '#FFD447', 180);
-                } else if (s.inv <= 0) {
-                  die();
-                }
-              }
-
-              const K = KINDS[o.type] || KINDS[o.kind];
-              const passOffset = K ? (typeof K.pass === 'function' ? K.pass(o) : K.pass) : (o.type == 'ring' ? o.R + 14 : o.type == 'cross' ? 122 : o.type == 'diamond' ? o.R + 20 : 20);
-              const passY = o.y - passOffset;
-              if (!o.done && b.y < passY) {
-                o.done = true;
-                s.obstaclesCleared++;
-                if (s.level && cb.progress) {
-                  cb.progress({ cleared: s.obstaclesCleared, total: s.level.total });
-                }
-
-                let isPerfect = false;
-                if (K) {
-                  isPerfect = K.perfect(o, b, cb.opt().easy, s.t);
-                } else if (o.type === 'ring') {
-                  const ang = norm(Math.atan2(b.y - o.y, 0) - o.rot);
-                  const d = ((ang - (b.col + 0.5) * QT) + 3 * Math.PI) % TAU - Math.PI;
-                  isPerfect = Math.abs(d) < QT * 0.22;
-                } else if (o.type === 'gate') {
-                  const p = ((W / 2 - o.rot) % 360 + 360) % 360;
-                  const d = ((p - b.col * 90 - 45) + 540) % 360 - 180;
-                  isPerfect = Math.abs(d) < 22;
-                } else {
-                  isPerfect = true;
-                }
-
-                if (isPerfect) {
-                  s.perfectPasses = (s.perfectPasses || 0) + 1;
-                  s.score += 15;
-                  s.bonusPoints += 5;
-                  cb.score(s.score);
-                  addPopup(W / 2, o.y, 'PERFECT +15', '#25E27A', 1.1);
-                  fx(o.y, '#25E27A', 20, 80);
-                  cb.chord([[523, 0.1], [659, 0.1], [784, 0.12], [1046, 0.2]], 'triangle');
-                } else {
-                  s.score += 10;
-                  cb.score(s.score);
-                  addPopup(W / 2, o.y, '+10', '#FFD447', 0.9);
-                  fx(o.y, '#F7F8FF', 16, 60);
-                  cb.sfx(660, .1, 'triangle');
-                }
-              }
+          const targetBallY = getTargetBallY(viewH, s.started);
+          const desiredCam = b.y - targetBallY;
+          if (desiredCam < s.cam) {
+            const distToCeiling = b.y - s.cam;
+            let camSpeed = 12;
+            if (distToCeiling < 160) {
+              camSpeed = 12 + (160 - distToCeiling) * 0.15;
             }
-          });
-
-          // Color Switch Orbs
-          s.items.forEach(it => {
-            it.a += dt * 2.5;
-            if (!it.got && !s.over && !s.won && Math.abs(b.y - it.y) < BR + 18) {
-              it.got = true;
-              s.itemsCollected++;
-              s.bonusPoints += 5;
-              s.score += 5;
-              cb.score(s.score);
-              let n;
-              if (s.level && s.level.def) {
-                if (s.level.def.orbs === 'cycle') {
-                  n = (b.col + 1) % 4;
-                } else {
-                  do n = Math.floor(Math.random() * 4); while (n == b.col);
-                }
-              } else {
-                do n = Math.floor(Math.random() * 4); while (n == b.col);
-              }
-              b.col = n;
-              s.pop = .3;
-              addPopup(W / 2, it.y, '+5 COLOR', colors[n].hex, 1.0);
-              fx(it.y, colors[n].hex, 10, 90);
-              cb.sfx(880, .12, 'square');
-            }
-          });
-
-          // Shield Pickups
-          s.shieldItems.forEach(it => {
-            it.a += dt * 2;
-            if (!it.got && !s.over && !s.won && Math.abs(b.y - it.y) < BR + 18) {
-              it.got = true;
-              s.shields = Math.min(2, (s.shields || 0) + 1);
-              addPopup(W / 2, it.y, 'SHIELD UP', '#20D9FF', 1.1);
-              fx(it.y, '#20D9FF', 14, 80);
-              cb.chord([[440, 0.1], [554, 0.1], [659, 0.12], [880, 0.2]], 'triangle');
-            }
-          });
-
-          // Level Win Check
-          if (s.level && !s.over && !s.won && b.y <= s.level.finishY) {
-            s.won = true;
-            const isPractice = cb.opt().practice;
-            if (!isPractice) {
-              s.score += 50;
-              cb.score(s.score);
-            }
-            cb.chord([[523, 0.12], [659, 0.12], [784, 0.15], [1046, 0.3]], 'triangle');
-            if (cb.win) {
-              cb.win({
-                score: s.score,
-                obstacles: s.obstaclesCleared,
-                perfectPasses: s.perfectPasses || 0,
-                items: s.itemsCollected,
-                shieldsUsed: s.shieldsUsed || 0,
-                total: s.level.total,
-                levelId: s.level.def.id,
-                isPractice
-              });
-            }
+            s.cam += (desiredCam - s.cam) * Math.min(1, dt * camSpeed);
           }
-
-          const k = canvas.width / W;
-          const viewH = canvas.height / k;
-          const targetBallY = getTargetBallY(viewH);
-          const ct = b.y - targetBallY;
-          if (ct < s.cam) s.cam += (ct - s.cam) * Math.min(1, dt * 12);
 
           s.trail.push(b.y);
           if (s.trail.length > 8) s.trail.shift();
 
           // Spawn ahead and cull behind based on current dynamic viewH
           if (!s.level) {
-            while (s.obs[s.obs.length - 1].y > s.cam - 400) spawn();
-            s.obs = s.obs.filter(o => o.y < s.cam + viewH + 200);
-            s.items = s.items.filter(i => i.y < s.cam + viewH + 100 && !i.got);
-            s.shieldItems = s.shieldItems.filter(i => i.y < s.cam + viewH + 100 && !i.got);
+            while (s.obs.length > 0 && s.obs[s.obs.length - 1].y > s.cam - 600) spawn();
+            s.obs = s.obs.filter(o => o.y < s.cam + viewH + 300);
+            s.items = s.items.filter(i => i.y < s.cam + viewH + 200 && !i.got);
+            s.shieldItems = s.shieldItems.filter(i => i.y < s.cam + viewH + 200 && !i.got);
           } else {
             s.obs = s.obs.filter(o => o.y < s.cam + viewH + 400);
             s.items = s.items.filter(i => i.y < s.cam + viewH + 300 && !i.got);
@@ -2520,141 +4509,24 @@
               for (let i = 0; i < 4; i++) {
                 c.strokeStyle = colors[i].hex;
                 c.beginPath();
-                c.arc(0, 0, o.R, o.rot + i * QT + .03, o.rot + (i + 1) * QT - .03);
+                c.arc(0, 0, o.R, o.rot + i * QT, o.rot + (i + 1) * QT);
                 c.stroke();
-
-                // Geometric symbol cue at arc midpoint
-                c.fillStyle = bgCol;
-                const a = o.rot + (i + .5) * QT;
-                sym(c, i, Math.cos(a) * o.R, Math.sin(a) * o.R, 6.2);
-
-                // Clean, crisp matching-color passage indicator
-                if (i == s.ball.col && (!s.level || !s.level.hideCue)) {
-                  c.save();
-                  c.strokeStyle = colors[i].hex;
-                  c.lineWidth = 2.5;
-                  c.beginPath();
-                  c.arc(0, 0, o.R + 13, o.rot + i * QT + .05, o.rot + (i + 1) * QT - .05);
-                  c.stroke();
-                  c.restore();
-                }
               }
-            } else if (o.type == 'cross') {
-              const innerR = 40, outerR = 115;
-              const rw = cb.opt().easy ? 12 : 14;
-
-              // Subtle circular safe hub indicator
-              c.save();
-              c.strokeStyle = 'rgba(255, 255, 255, 0.10)';
-              c.lineWidth = 1;
-              c.beginPath();
-              c.arc(0, 0, innerR, 0, TAU);
-              c.stroke();
-              c.restore();
-
-              c.rotate(o.rot);
-              c.lineWidth = rw;
-              c.lineCap = 'round';
-              for (let i = 0; i < 4; i++) {
-                const isMatch = (i == s.ball.col);
-                c.strokeStyle = colors[i].hex;
-                c.beginPath();
-                c.moveTo(innerR, 0);
-                c.lineTo(outerR, 0);
-                c.stroke();
-
-                // Symbol cue in center of arm
-                c.fillStyle = bgCol;
-                sym(c, i, (innerR + outerR) / 2, 0, 6.2);
-
-                // Matching arm clean indicator
-                if (isMatch && (!s.level || !s.level.hideCue)) {
-                  c.save();
-                  c.fillStyle = '#F7F8FF';
-                  c.beginPath();
-                  c.arc(outerR + 7, 0, 3, 0, TAU);
-                  c.fill();
-                  c.restore();
-                }
-                c.rotate(QT);
-              }
-              c.lineCap = 'butt';
-            } else if (o.type == 'diamond') {
-              const hw = cb.opt().easy ? 12 : 14;
-              // Clean inner sanctuary box
-              c.save();
-              c.strokeStyle = 'rgba(255, 255, 255, 0.10)';
-              c.lineWidth = 1;
-              c.beginPath();
-              for (let k = 0; k < 4; k++) {
-                const sa = o.rot + k * QT;
-                const px = 38 * Math.cos(sa), py = 38 * Math.sin(sa);
-                if (k === 0) c.moveTo(px, py); else c.lineTo(px, py);
-              }
-              c.closePath();
-              c.stroke();
-              c.restore();
-
-              c.lineWidth = hw;
-              c.lineCap = 'round';
-              for (let k = 0; k < 4; k++) {
-                const a1 = o.rot + k * QT;
-                const a2 = o.rot + (k + 1) * QT;
-                const x1 = o.R * Math.cos(a1), y1 = o.R * Math.sin(a1);
-                const x2 = o.R * Math.cos(a2), y2 = o.R * Math.sin(a2);
-                const isMatch = (k === s.ball.col);
-
-                c.strokeStyle = colors[k].hex;
-                c.beginPath();
-                c.moveTo(x1, y1);
-                c.lineTo(x2, y2);
-                c.stroke();
-
-                const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
-                c.fillStyle = bgCol;
-                sym(c, k, mx, my, 6.2);
-
-                // Clean matching edge parallel indicator
-                if (isMatch && (!s.level || !s.level.hideCue)) {
-                  c.save();
-                  c.strokeStyle = colors[k].hex;
-                  c.lineWidth = 2;
-                  c.beginPath();
-                  const nx = -(y2 - y1) / Math.hypot(x2 - x1, y2 - y1) * 10;
-                  const ny = (x2 - x1) / Math.hypot(x2 - x1, y2 - y1) * 10;
-                  c.moveTo(x1 + nx, y1 + ny);
-                  c.lineTo(x2 + nx, y2 + ny);
-                  c.stroke();
-                  c.restore();
-                }
-              }
-              c.lineCap = 'butt';
-            } else {
-              c.translate(-W / 2, 0);
-              const off = ((o.rot % 360) + 360) % 360;
-              for (let j = -4; j < 5; j++) {
-                const i = ((j % 4) + 4) % 4, x = off + j * 90;
-                c.fillStyle = colors[i].hex;
-                c.fillRect(x, -7, 90, 14);
-                c.fillStyle = bgCol;
-                sym(c, i, x + 45, 0, 6.2);
-                if (i == s.ball.col && (!s.level || !s.level.hideCue)) {
-                  c.fillStyle = '#F7F8FF';
-                  c.fillRect(x + 6, 10, 78, 2.5);
-                }
-              }
+            } else if (o.type == 'cross' || o.kind == 'c') {
+              KINDS.cross.draw(c, o, s.ball, colors, bgCol, { easy: cb.opt().easy, hideCue: s.level && s.level.hideCue });
+            } else if (o.type == 'diamond' || o.kind == 'd' || o.type == 'square' || o.kind == 'square') {
+              KINDS.diamond.draw(c, o, s.ball, colors, bgCol, { easy: cb.opt().easy, hideCue: s.level && s.level.hideCue });
             }
             c.restore();
           });
 
-          // Draw Color Switch Orbs (Clean 4-color segmented circle)
+          // Draw Orbs
           s.items.forEach(it => {
             if (it.got) return;
             c.save();
             c.translate(W / 2, it.y);
+            it.a = (it.a || 0) + .03;
             c.rotate(it.a);
-            const orbScale = 1 + .04 * Math.sin(s.t * 3.5);
-            c.scale(orbScale, orbScale);
             for (let i = 0; i < 4; i++) {
               c.fillStyle = colors[i].hex;
               c.beginPath();
@@ -2662,268 +4534,414 @@
               c.arc(0, 0, 14, i * QT, (i + 1) * QT);
               c.fill();
             }
-            c.fillStyle = '#fff';
+            // Inner core ring
+            c.fillStyle = bgCol;
             c.beginPath();
-            c.arc(0, 0, 3, 0, TAU);
+            c.arc(0, 0, 5, 0, TAU);
             c.fill();
             c.restore();
           });
 
-          // Draw Phase Shield Pickups (Clean flat hexagon)
+          // Draw Shields
           s.shieldItems.forEach(it => {
             if (it.got) return;
             c.save();
             c.translate(W / 2, it.y);
-            c.rotate(it.a);
-            c.strokeStyle = '#20D9FF';
-            c.lineWidth = 1.5;
-            c.fillStyle = 'rgba(32, 217, 255, 0.18)';
+            const pulse = 1 + Math.sin(s.t * 4) * 0.12;
+            c.scale(pulse, pulse);
+            c.fillStyle = '#20D9FF';
             c.beginPath();
-            for (let k = 0; k < 6; k++) {
-              const sa = k * Math.PI / 3;
-              const sx = 12 * Math.cos(sa), sy = 12 * Math.sin(sa);
-              if (k === 0) c.moveTo(sx, sy); else c.lineTo(sx, sy);
-            }
+            c.moveTo(0, -14);
+            c.lineTo(12, -4);
+            c.lineTo(8, 12);
+            c.lineTo(0, 16);
+            c.lineTo(-8, 12);
+            c.lineTo(-12, -4);
             c.closePath();
             c.fill();
+            c.strokeStyle = '#FFFFFF';
+            c.lineWidth = 1.5;
             c.stroke();
-            c.fillStyle = '#fff';
-            c.beginPath();
-            c.arc(0, 0, 3, 0, TAU);
-            c.fill();
             c.restore();
           });
 
-          // Draw Ball & Skins (Clean, recognizable silhouette)
-          const b = s.ball, col = colors[b.col].hex, skinId = cb.skin();
-          const isResting = b.mt >= 1;
-          const idleScale = (isResting && !cb.rm()) ? (1 + 0.025 * Math.sin(s.t * 3.2)) : 1;
-          const stretch = (b.mt < 1 && !cb.rm()) ? Math.sin(b.mt * Math.PI) * 0.10 : 0;
+          // Draw Finish Line
+          if (s.level && s.level.finishY != null) {
+            c.save();
+            c.translate(0, s.level.finishY);
+            const patW = 20;
+            const cnt = Math.ceil(W / patW);
+            for (let i = 0; i < cnt; i++) {
+              c.fillStyle = (i % 2 === 0) ? '#25E27A' : '#FFFFFF';
+              c.fillRect(i * patW, -4, patW, 8);
+            }
+            c.fillStyle = '#25E27A';
+            c.font = '900 12px system-ui, -apple-system, sans-serif';
+            c.textAlign = 'center';
+            c.fillText('FINISH', W / 2, -12);
+            c.restore();
+          }
 
-          // Comet trail
-          if (skinId == 2) {
-            s.trail.forEach((ty, i) => {
-              c.globalAlpha = (i / s.trail.length) * 0.35;
-              c.fillStyle = col;
+          // Draw Ball & Skins (hidden on impact when dying or over)
+          if (!s.dying && !s.over) {
+            const b = s.ball, skinId = cb.skin();
+            let col = colors[b.col].hex;
+            if (b.transT > 0 && b.oldCol !== null) {
+              const factor = 1 - (b.transT / b.transMax);
+              col = interpolateColor(colors[b.oldCol].hex, colors[b.col].hex, factor);
+            }
+
+            let scaleX = 1, scaleY = 1;
+            if (!s.started || b.isGrounded) {
+              // Subtle breathing/pulse animation when resting at spawn point
+              const pulse = Math.sin(s.t * 3.5) * 0.04;
+              const curSquash = b.squash || 0;
+              scaleX = 1 + pulse + curSquash * 0.3;
+              scaleY = 1 + pulse - curSquash * 0.3;
+            } else {
+              const phys = s.phys || getLivePhysics(viewH);
+              const maxSpeedForDir = b.vy < 0 ? Math.abs(phys.jumpVelocity) : phys.maxFallSpeed;
+              const speedRatio = Math.min(1, Math.abs(b.vy) / (maxSpeedForDir || 1));
+              const dynamicStretch = speedRatio * 0.18;
+              const curSquash = b.squash || 0;
+              scaleX = (1 - dynamicStretch * 0.5) + curSquash * 0.3;
+              scaleY = (1 + dynamicStretch) - curSquash * 0.3;
+            }
+
+            // Ball motion trail
+            if (s.started && !b.isGrounded) {
+              s.trail.forEach((ty, i) => {
+                c.globalAlpha = (i / s.trail.length) * 0.35;
+                c.fillStyle = col;
+                c.beginPath();
+                c.arc(W / 2, ty, BR * (i / s.trail.length) * 0.8, 0, TAU);
+                c.fill();
+              });
+              c.globalAlpha = 1;
+            }
+
+            c.save();
+            c.translate(W / 2, b.y);
+            c.scale(scaleX, scaleY);
+
+            // Subtle outer glow for visibility without blur clutter
+            c.shadowColor = col;
+            c.shadowBlur = 6;
+            c.fillStyle = col;
+            c.beginPath();
+            c.arc(0, 0, BR * (1 + s.pop * .4), 0, TAU);
+            c.fill();
+            c.shadowBlur = 0;
+
+            // Crisp inner highlight ring
+            c.strokeStyle = 'rgba(255, 255, 255, 0.20)';
+            c.lineWidth = 1;
+            c.beginPath();
+            c.arc(0, 0, BR - 1, 0, TAU);
+            c.stroke();
+
+            // Skin 1: Ringed
+            if (skinId == 1) {
+              c.strokeStyle = bgCol;
+              c.lineWidth = 1.8;
               c.beginPath();
-              c.arc(W / 2, ty, BR * (i / s.trail.length) * 0.8, 0, TAU);
+              c.arc(0, 0, BR - 3, 0, TAU);
+              c.stroke();
+            }
+            // Skin 3: Prism (Faceted diamond cuts)
+            if (skinId == 3) {
+              c.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+              c.lineWidth = 1;
+              c.beginPath();
+              c.moveTo(0, -BR);
+              c.lineTo(BR * 0.8, 0);
+              c.lineTo(0, BR);
+              c.lineTo(-BR * 0.8, 0);
+              c.closePath();
+              c.stroke();
+            }
+            // Skin 4: Star
+            if (skinId == 4) {
+              c.fillStyle = '#FFFFFF';
+              c.beginPath();
+              for (let i = 0; i < 5; i++) {
+                const a = -Math.PI / 2 + (i * TAU) / 5;
+                const aMid = a + Math.PI / 5;
+                const r1 = BR * 0.75, r2 = BR * 0.35;
+                if (i === 0) c.moveTo(Math.cos(a) * r1, Math.sin(a) * r1);
+                else c.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
+                c.lineTo(Math.cos(aMid) * r2, Math.sin(aMid) * r2);
+              }
+              c.closePath();
               c.fill();
-            });
+            }
+            // Skin 5: Pulsar
+            if (skinId == 5) {
+              const p = (Math.sin(s.t * 8) + 1) * .5;
+              c.strokeStyle = 'rgba(255, 255, 255, ' + (0.4 + p * 0.5) + ')';
+              c.lineWidth = 1.5;
+              c.beginPath();
+              c.arc(0, 0, BR * (0.5 + p * 0.35), 0, TAU);
+              c.stroke();
+            }
+            // Skin 6: Neon Core
+            if (skinId == 6) {
+              c.fillStyle = '#FFFFFF';
+              c.beginPath();
+              c.arc(0, 0, BR * 0.45, 0, TAU);
+              c.fill();
+            }
+
+            // Active Shield Aura
+            if (s.shields > 0) {
+              const shieldAlpha = 0.5 + Math.sin(s.t * 6) * 0.25;
+              c.strokeStyle = 'rgba(32, 217, 255, ' + shieldAlpha + ')';
+              c.lineWidth = 2.5;
+              c.beginPath();
+              c.arc(0, 0, BR + 7, 0, TAU);
+              c.stroke();
+            }
+
+            // Invulnerability Flash Aura
+            if (s.inv > 0) {
+              c.strokeStyle = 'rgba(255, 255, 255, ' + (0.5 + Math.sin(s.t * 20) * 0.4) + ')';
+              c.lineWidth = 2;
+              c.beginPath();
+              c.arc(0, 0, BR + 4, 0, TAU);
+              c.stroke();
+            }
+
+            c.restore();
+          }
+
+          // Draw Ball Destruction Animation (Shockwave Ring, Flash Disc, Layered Particles)
+          if (s.destroyFlash && s.destroyFlash.life > 0) {
+            c.save();
+            const fLife = s.destroyFlash.life;
+            const easeAlpha = fLife * fLife;
+
+            // Soft expanding flash disc behind shockwave
+            c.globalAlpha = Math.max(0, Math.min(1, easeAlpha * 0.28));
+            c.fillStyle = s.destroyFlash.col;
+            c.beginPath();
+            c.arc(s.destroyFlash.x, s.destroyFlash.y, s.destroyFlash.discR, 0, TAU);
+            c.fill();
+
+            // Expanding shockwave ring (stroked circle)
+            c.globalAlpha = Math.max(0, Math.min(1, easeAlpha * 0.85));
+            c.strokeStyle = s.destroyFlash.col;
+            c.lineWidth = Math.max(1, 2.8 * fLife);
+            c.beginPath();
+            c.arc(s.destroyFlash.x, s.destroyFlash.y, s.destroyFlash.ringR, 0, TAU);
+            c.stroke();
+            c.restore();
+          }
+
+          if (s.destroyParts && s.destroyParts.length > 0) {
+            c.save();
+            const isReducedMotion = !!(cb.rm && cb.rm());
+            const hitStopOffset = (DESTROY_HIT_STOP && !isReducedMotion) ? DESTROY_HIT_STOP_DURATION : 0;
+            const activeTimer = s.dyingTimer - hitStopOffset;
+
+            for (let i = 0; i < s.destroyParts.length; i++) {
+              const p = s.destroyParts[i];
+              if (p.life <= 0.001 || p.r <= 0.1) continue;
+
+              // Skip pieces that leave the visible area
+              if (p.x < -60 || p.x > W + 60 || p.y < s.cam - 60 || p.y > s.cam + viewH + 60) continue;
+
+              const isWaiting = (activeTimer < p.delay);
+              const alpha = isWaiting ? 1.0 : Math.max(0, Math.min(1, p.life * p.life));
+              c.fillStyle = p.col;
+
+              // Draw Shard Fading Trails (afterimages)
+              if (DESTROY_TRAILS && p.trail && p.trailCount > 0 && !isWaiting) {
+                for (let tIdx = 0; tIdx < p.trailCount; tIdx++) {
+                  const tr = p.trail[tIdx];
+                  const trAlpha = alpha * (0.35 / (tIdx + 1.5));
+                  if (trAlpha <= 0.01) continue;
+                  c.save();
+                  c.globalAlpha = trAlpha;
+                  c.translate(tr.x, tr.y);
+                  c.rotate(p.rot);
+                  c.beginPath();
+                  c.moveTo(0, -p.r * 1.35);
+                  c.lineTo(p.r * 1.05, p.r * 0.85);
+                  c.lineTo(-p.r * 0.95, p.r * 0.75);
+                  c.closePath();
+                  c.fill();
+                  c.restore();
+                }
+              }
+
+              c.globalAlpha = alpha;
+
+              if (p.type === 'shard') {
+                // Spinning angular fragment (faceted shard of fractured ball)
+                c.save();
+                c.translate(p.x, p.y);
+                c.rotate(p.rot);
+                c.beginPath();
+                c.moveTo(0, -p.r * 1.35);
+                c.lineTo(p.r * 1.05, p.r * 0.85);
+                c.lineTo(-p.r * 0.95, p.r * 0.75);
+                c.closePath();
+                c.fill();
+                c.restore();
+              } else if (p.type === 'dust' && DESTROY_STREAKS) {
+                // Trailing streak elongated along velocity
+                const spd = Math.hypot(p.vx, p.vy);
+                if (spd > 30 && !isWaiting) {
+                  const streakLen = Math.min(p.r * 4.0, spd * 0.038);
+                  const nx = p.vx / spd, ny = p.vy / spd;
+                  c.strokeStyle = p.col;
+                  c.lineWidth = Math.max(1, p.r * 1.6);
+                  c.lineCap = 'round';
+                  c.beginPath();
+                  c.moveTo(p.x - nx * streakLen, p.y - ny * streakLen);
+                  c.lineTo(p.x, p.y);
+                  c.stroke();
+                } else {
+                  c.beginPath();
+                  c.arc(p.x, p.y, p.r, 0, TAU);
+                  c.fill();
+                }
+              } else if (p.shape === 'square') {
+                c.save();
+                c.translate(p.x, p.y);
+                c.fillRect(-p.r, -p.r, p.r * 2, p.r * 2);
+                c.restore();
+              } else {
+                c.beginPath();
+                c.arc(p.x, p.y, p.r, 0, TAU);
+                c.fill();
+              }
+            }
+            c.restore();
             c.globalAlpha = 1;
           }
 
-          c.save();
-          c.translate(W / 2, b.y);
-          if (stretch > 0) {
-            c.scale(1 - stretch * 0.25, 1 + stretch);
-          } else if (idleScale !== 1) {
-            c.scale(idleScale, idleScale);
-          }
-
-          // Subtle outer glow for visibility without blur clutter
-          c.shadowColor = col;
-          c.shadowBlur = 6;
-          c.fillStyle = col;
-          c.beginPath();
-          c.arc(0, 0, BR * (1 + s.pop * .4), 0, TAU);
-          c.fill();
-          c.shadowBlur = 0;
-
-          // Crisp inner highlight ring
-          c.strokeStyle = 'rgba(255, 255, 255, 0.20)';
-          c.lineWidth = 1;
-          c.beginPath();
-          c.arc(0, 0, BR - 1, 0, TAU);
-          c.stroke();
-
-          // Skin 1: Ringed
-          if (skinId == 1) {
-            c.strokeStyle = bgCol;
-            c.lineWidth = 1.8;
-            c.beginPath();
-            c.arc(0, 0, BR - 3, 0, TAU);
-            c.stroke();
-          }
-          // Skin 3: Prism (Faceted diamond cuts)
-          if (skinId == 3) {
-            c.strokeStyle = 'rgba(255, 255, 255, 0.6)';
-            c.lineWidth = 1;
-            c.beginPath();
-            c.moveTo(-BR * 0.55, 0); c.lineTo(0, -BR * 0.55); c.lineTo(BR * 0.55, 0); c.lineTo(0, BR * 0.55); c.closePath();
-            c.stroke();
-          }
-          // Skin 4: Pearl
-          if (skinId == 4) {
-            c.strokeStyle = 'rgba(255, 255, 255, 0.7)';
-            c.lineWidth = 1.2;
-            c.beginPath();
-            c.arc(0, 0, BR * 0.5, 0, TAU);
-            c.stroke();
-          }
-          // Skin 5: Ember (Solar pips)
-          if (skinId == 5) {
-            c.fillStyle = '#FFD447';
-            for (let k = 0; k < 4; k++) {
-              const ea = s.t * 3.5 + k * QT;
-              c.fillRect(Math.cos(ea) * (BR + 2.5) - 1, Math.sin(ea) * (BR + 2.5) - 1, 2, 2);
-            }
-          }
-          // Skin 6: Orbit (Micro-satellite)
-          if (skinId == 6) {
-            const oa = s.t * 4.5;
-            const ox = Math.cos(oa) * 15, oy = Math.sin(oa) * 15;
-            c.fillStyle = '#F7F8FF';
-            c.beginPath();
-            c.arc(ox, oy, 2, 0, TAU);
-            c.fill();
-          }
-
-          // Colorblind geometric symbol
-          c.fillStyle = bgCol;
-          sym(c, b.col, 0, 0, 5.0);
-
-          // Active Phase Shield Wireframe
-          if (s.shields > 0) {
-            c.rotate(s.t * 1.8);
-            c.strokeStyle = '#20D9FF';
-            c.lineWidth = 1.5;
-            c.beginPath();
-            for (let k = 0; k < 6; k++) {
-              const sa = k * Math.PI / 3;
-              const sx = (BR + 6) * Math.cos(sa), sy = (BR + 6) * Math.sin(sa);
-              if (k === 0) c.moveTo(sx, sy); else c.lineTo(sx, sy);
-            }
-            c.closePath();
-            c.stroke();
-          }
-
-          c.restore();
-
-          // Draw Particles (Lightweight geometric pips)
+          // Particles
           s.parts.forEach(p => {
-            c.globalAlpha = Math.max(0, p.l / .45);
             c.fillStyle = p.col;
-            c.fillRect(p.x - 1.5, p.y - 1.5, 3, 3);
-          });
-          c.globalAlpha = 1;
-
-          // Expand FX ring
-          s.fx.forEach(f => {
-            c.globalAlpha = Math.max(0, f.l * 2.8);
-            c.strokeStyle = f.col;
-            c.lineWidth = 2;
             c.beginPath();
-            c.arc(W / 2, f.y, f.r, 0, TAU);
-            c.stroke();
+            c.arc(p.x, p.y, p.r, 0, TAU);
+            c.fill();
           });
-          c.globalAlpha = 1;
 
-          // Floating Score Popups
-          s.popups.forEach(p => {
-            const alpha = Math.max(0, p.l / p.maxL);
+          // Floating Popups
+          s.popups.forEach(pop => {
             c.save();
-            c.globalAlpha = alpha;
-            c.font = 'bold 13px "Outfit", system-ui, sans-serif';
+            c.globalAlpha = Math.max(0, pop.l / pop.maxL);
+            c.fillStyle = pop.color;
+            c.font = '900 13px system-ui, -apple-system, sans-serif';
             c.textAlign = 'center';
-            c.textBaseline = 'middle';
-            c.fillStyle = p.col;
-            c.fillText(p.text, p.x, p.y);
+            c.shadowColor = pop.color;
+            c.shadowBlur = 4;
+            c.fillText(pop.text, pop.x, pop.y);
             c.restore();
           });
 
-          // Draw Finish Line in world coordinates
-          if (s.level && s.level.finishY !== undefined) {
-            const fy = s.level.finishY;
-            for (let i = 0; i < 4; i++) {
-              c.fillStyle = colors[i].hex;
-              c.fillRect(i * 90, fy - 3, 90, 6);
-            }
-            c.font = '800 12px "Outfit", system-ui, sans-serif';
-            c.fillStyle = '#A6ADC8';
-            c.textAlign = 'center';
-            c.textBaseline = 'bottom';
-            c.fillText('FINISH', W / 2, fy - 8);
-          }
-
           c.restore();
 
-          if (s.flash > 0 && !cb.rm()) {
-            c.fillStyle = 'rgba(247,248,255,' + s.flash * .08 + ')';
+          // Screen Flash (Subtle)
+          if (s.flash > 0) {
+            c.fillStyle = 'rgba(255, 255, 255, ' + (s.flash * 0.25) + ')';
             c.fillRect(0, 0, W, viewH);
           }
         }
 
         function loop(ts) {
           if (!alive) return;
-          raf = requestAnimationFrame(loop);
-          let dt = Math.min((ts - last) / 1000, 0.1); // clamp dt to <= 100ms
+          if (!last) last = ts;
+          let dt = (ts - last) / 1000;
           last = ts;
+          if (dt > MAX_DT) dt = MAX_DT; // Clamp dt to prevent tunneling / jumps during frame lag
           if (!paused) {
-            acc += dt;
-            let iter = 0;
-            const MAX_ITER = 8;
-            while (acc >= STEP && iter < MAX_ITER) {
-              update(STEP);
-              acc -= STEP;
-              iter++;
-            }
-            if (iter >= MAX_ITER) {
-              acc = 0; // prevent spiral of death on lag / tab switch
-            }
+            update(dt);
           }
           draw();
+          raf = requestAnimationFrame(loop);
         }
 
         reset();
         raf = requestAnimationFrame(t => { last = t; loop(t); });
 
         function _safe() {
-          const b = s.ball, y0 = b.y, tg = y0 - STEPPX, rs = s.obs.map(o => o.rot), ign = new Set(s.obs.filter(hit).map(o => o.id));
+          if (paused || s.over || s.won || s.dying) return false;
+          const b = s.ball;
+          const phys = s.phys || getLivePhysics();
+          if (b.vy < phys.jumpVelocity * 0.35) return false;
+          const simDt = 1 / 60;
+          let simY = b.y;
+          let simVy = phys.jumpVelocity;
+          const rs = s.obs.map(o => o.rot);
+          const ign = new Set(s.obs.filter(hit).map(o => o.id));
           const origT = s.t;
           let ok = true;
-          for (let k = 1, m = 0; ok && m < 1; k++) {
-            const t = k * STEP;
+          const approachingCross = s.obs.find(o => (o.kind === 'c' || o.type === 'cross') && (b.y > o.y) && (b.y - o.y < 220));
+          const clearingCross = s.obs.find(o => (o.kind === 'c' || o.type === 'cross') && (b.y <= o.y) && (b.y > o.y - 120));
+          const crossLimit = approachingCross ? Math.min(42, Math.max(28, Math.floor((Math.PI * 0.48) / Math.abs(approachingCross.spd || 1.5) * 60))) : 35;
+          const simSteps = clearingCross ? 24 : (approachingCross ? crossLimit : 33);
+          for (let k = 1; k <= simSteps; k++) {
+            const t = k * simDt;
+            const prevVy = simVy;
+            simVy += phys.gravity * simDt;
+            if (simVy < phys.jumpVelocity) simVy = phys.jumpVelocity;
+            if (simVy > phys.maxFallSpeed) simVy = phys.maxFallSpeed;
+            const totalDy = ((prevVy + simVy) * 0.5) * simDt;
+            const maxSubStep = BALL_RADIUS * 0.5;
+            const numSteps = Math.max(1, Math.ceil(Math.abs(totalDy) / maxSubStep));
+            const subDy = totalDy / numSteps;
+            const oldY = b.y;
             s.t = origT + t;
-            m = Math.min(1, t / MOVET);
-            const ease = m * m * (3 - 2 * m);
-            b.y = y0 + (tg - y0) * ease;
-            s.obs.forEach((o, i) => o.rot = rs[i] + o.spd * t);
-            for (const o of s.obs) {
-              const h = hit(o);
-              if (ign.has(o.id)) {
-                if (!h) ign.delete(o.id);
-              } else if (h) {
-                ok = false;
-                break;
+            s.obs.forEach((o, i) => { o.rot = rs[i] + o.spd * t; o.x = o.rot; });
+            for (let st = 0; st < numSteps; st++) {
+              simY += subDy;
+              if (simVy >= 0 && simY >= b.spawnY) {
+                simY = b.spawnY;
+                simVy = 0;
               }
+              b.y = simY;
+              for (const o of s.obs) {
+                const h = hit(o);
+                if (ign.has(o.id)) {
+                  if (!h) ign.delete(o.id);
+                } else if (h) {
+                  ok = false;
+                  break;
+                }
+              }
+              if (!ok) break;
             }
+            b.y = oldY;
+            if (!ok) break;
           }
           s.t = origT;
-          b.y = y0;
-          s.obs.forEach((o, i) => o.rot = rs[i]);
+          s.obs.forEach((o, i) => { o.rot = rs[i]; o.x = o.rot; });
           return ok;
         }
 
         return {
           _safe,
+          hit: (o) => hit(o),
           getState: () => s,
-          step(n = 1) {
-            for (let i = 0; i < n; i++) update(STEP);
+          step(n = 1, dt = 1 / 60) {
+            for (let i = 0; i < n; i++) update(dt);
           },
           tap() {
-            if (paused || s.over || s.won || s.ball.mt < 1) return;
-            const b = s.ball;
-            s.ign = new Set(s.obs.filter(hit).map(o => o.id));
+            if (paused || s.over || s.won || s.dying) return;
             s.started = true;
-            b.from = b.y;
-            b.to = b.y - STEPPX;
-            b.mt = 0;
+            const phys = s.phys || getLivePhysics();
+            s.ball.vy = phys.jumpVelocity;
+            s.ball.isGrounded = false;
+            s.ign = new Set(s.obs.filter(hit).map(o => o.id));
             fx(s.ball.y, '#F7F8FF', 6, 35);
             cb.sfx(440, .07, 'sine');
           },
           pause() { paused = true; },
-          resume() { paused = false; last = performance.now(); acc = 0; },
-          restart() { reset(); paused = false; acc = 0; cb.score(0); cb.height(0); },
+          resume() { paused = false; last = performance.now(); },
+          restart() { reset(); paused = false; last = performance.now(); cb.score(0); cb.height(0); },
           destroy() {
             alive = false;
             cancelAnimationFrame(raf);
@@ -3364,13 +5382,30 @@
             window.__csa = {
               getState: () => (g.current ? g.current.getState() : null),
               getCampaign: () => R.current.campaign,
-              step: (n) => g.current && g.current.step(n),
+              step: (n, dt) => g.current && g.current.step(n, dt),
               tap: () => g.current && g.current.tap(),
               safe: () => g.current && g.current._safe(),
+              hit: (o) => g.current && g.current.hit(o),
+              restart: () => g.current && g.current.restart(),
+              computeCrossGeometry,
+              computeSquareGeometry,
+              getSquareSides,
+              computeDotRingGeometry,
+              computeDotSquareGeometry,
+              computeDotTriangleGeometry,
+              computeSolidTriangleGeometry,
+              computeSolidHexagonGeometry,
+              getDotRingDots,
+              getDotSquareDots,
+              getDotTriangleDots,
+              getSolidTriangleBars,
+              getSolidHexagonBars,
+              validateLevelLayouts: (verbose) => (window.CSA_CAMPAIGN ? window.CSA_CAMPAIGN.validateLevelLayouts(verbose) : null),
               startLevel: (id) => {
                 const lv = (window.CSA_CAMPAIGN ? window.CSA_CAMPAIGN.LEVELS.find(l => l.id === id) : null);
                 if (lv) startLevel(lv);
               },
+              startEndless: () => play(),
               unlockAll: () => {
                 const allLv = {};
                 for (let i = 1; i <= 100; i++) allLv[i] = { best: 100, stars: 3, attempts: 1, deaths: 0, bestTime: 12.5 };
@@ -3379,28 +5414,34 @@
                 setCampaign(c);
               },
               levels: (typeof window !== 'undefined' && window.CSA_CAMPAIGN) ? window.CSA_CAMPAIGN.LEVELS : [],
-              autoplay: (id) => {
+              autoplay: (id, maxAttempts = 5) => {
                 const lv = (window.CSA_CAMPAIGN ? window.CSA_CAMPAIGN.LEVELS.find(l => l.id === id) : null);
                 if (!lv) return { id, won: false, error: 'Level not found' };
-                startLevel(lv);
-                const state = g.current.getState();
-                let steps = 0;
-                const maxSteps = 72000;
-                while (!state.won && !state.over && steps < maxSteps) {
-                  if (state.ball.mt >= 1 && g.current._safe()) {
-                    g.current.tap();
+                let lastRes = null;
+                for (let attempt = 0; attempt < maxAttempts; attempt++) {
+                  startLevel(lv);
+                  let state = g.current.getState();
+                  let steps = 0;
+                  const maxSteps = 5000;
+                  while (!state.won && !state.over && steps < maxSteps) {
+                    if (g.current._safe()) {
+                      g.current.tap();
+                    }
+                    g.current.step(1);
+                    state = g.current.getState();
+                    steps++;
                   }
-                  g.current.step(1);
-                  steps++;
+                  lastRes = {
+                    id,
+                    won: !!state.won,
+                    died: !!state.over,
+                    steps,
+                    seconds: +(steps * (1 / 60)).toFixed(2),
+                    score: state.score
+                  };
+                  if (state.won) return lastRes;
                 }
-                return {
-                  id,
-                  won: !!state.won,
-                  died: !!state.over,
-                  steps,
-                  seconds: +(steps * (1 / 120)).toFixed(2),
-                  score: state.score
-                };
+                return lastRes;
               }
             };
           }
