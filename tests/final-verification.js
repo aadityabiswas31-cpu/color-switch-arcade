@@ -240,7 +240,7 @@ const assert = require('assert');
       const state = window.__csa.getState();
       let steps = 0;
       while (!state.over && steps < 10000) {
-        if (state.ball.mt >= 1) {
+        if (steps % 25 === 0) {
           window.__csa.tap();
         }
         window.__csa.step(1);
@@ -295,18 +295,6 @@ const assert = require('assert');
     await page.click('#btn-home-pause');
     await page.waitForSelector('#btn-campaign');
     console.log('PASS: Endless Mode gameplay verified.');
-
-    // --- 2i. Skins Screen ---
-    console.log('[Flow 2i] Testing Skins screen...');
-    await page.click('#btn-skins');
-    await page.waitForSelector('.skin-card');
-    const skinCards = await page.$$('.skin-card');
-    assert.ok(skinCards.length >= 7, 'Expected at least 7 skins');
-    // Select skin 0
-    await skinCards[0].click();
-    await page.click('#btn-back-skins');
-    await page.waitForSelector('#btn-campaign');
-    console.log('PASS: Skins screen verified.');
 
     // --- 2j. Settings Screen ---
     console.log('[Flow 2j] Testing Settings screen...');

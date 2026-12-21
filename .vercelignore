@@ -1,0 +1,12 @@
+node_modules/
+.vscode/
+tests/
+tools/
+originals/
+index.html.bak-*
+lifeline-*.png
+strategic-lifeline-*.png
+package.json
+package-lock.json
+README.md
+README.txt

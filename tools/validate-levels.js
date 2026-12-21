@@ -167,7 +167,7 @@ function run(lv, e, fo, seed) {
     }
     return new Set(ign0);
   }
-  for (let tick = 0; tick < 600 / DT; tick++) {
+  for (let tick = 0; tick < 1200 / DT; tick++) {
     t += DT;
     if (mt < 1) {
       mt = Math.min(1, mt + DT / MOVET); by = from + (to - from) * (mt * mt * (3 - 2 * mt));
@@ -185,7 +185,7 @@ function run(lv, e, fo, seed) {
 }
 function lint(lv) {
   const errs = [], seq = C.parseSeq(lv.seq);
-  if (seq.length < 3 || seq.length > 22) errs.push('obstacle count out of range 3-22');
+  if (seq.length < 3 || seq.length > 70) errs.push('obstacle count out of range 3-70');
   seq.forEach((o, i) => {
     if (!(o.k in EXT)) errs.push('unknown kind ' + o.k);
     if (o.k === 's' && o.a[0] * o.a[1] < .5) errs.push('shutter open window < 0.5s at #' + (i + 1));

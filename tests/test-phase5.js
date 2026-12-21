@@ -144,18 +144,18 @@ if (!afterWin1.lv[1] || afterWin1.lv[1].best <= 0 || afterWin1.lv[1].stars < 1) 
 console.log('PASS: Level 1 win unlocked Level 2 with stars:', afterWin1.lv[1].stars, 'and score:', afterWin1.lv[1].best);
 
 console.log('\n--- 3. Testing Replay: Best score and stars never decrease ---');
-// Seed a profile where Level 1 was previously completed with high score (150) and 3 stars
+// Seed a profile where Level 1 was previously completed with high score (500) and 3 stars
 const envReplay = createEnv({
-  csa_camp: JSON.stringify({ v: 1, unlocked: 2, lv: { 1: { best: 150, stars: 3 } } })
+  csa_camp: JSON.stringify({ v: 1, unlocked: 2, lv: { 1: { best: 500, stars: 3 } } })
 });
-// Replay Level 1 with autoplay; Level 1 autoplay achieves score 80 and 1 star (lower than 150 and 3 stars)
+// Replay Level 1 with autoplay; Level 1 autoplay achieves score ~295 and 1 star (lower than 500 and 3 stars)
 const replayResult = envReplay.sandbox.window.__csa.autoplay(1);
 if (!replayResult.won) throw new Error('Replay failed to complete level 1');
-if (replayResult.score >= 150) throw new Error('Expected replay score (' + replayResult.score + ') to be lower than saved best (150)');
+if (replayResult.score >= 500) throw new Error('Expected replay score (' + replayResult.score + ') to be lower than saved best (500)');
 const afterReplay = JSON.parse(envReplay.storage['csa_camp']);
 console.log('Replay result score:', replayResult.score, 'Saved camp state:', afterReplay.lv[1]);
-if (afterReplay.lv[1].best !== 150) {
-  throw new Error('Replay decreased best score! Expected 150, got ' + afterReplay.lv[1].best);
+if (afterReplay.lv[1].best !== 500) {
+  throw new Error('Replay decreased best score! Expected 500, got ' + afterReplay.lv[1].best);
 }
 if (afterReplay.lv[1].stars !== 3) {
   throw new Error('Replay decreased stars! Expected 3, got ' + afterReplay.lv[1].stars);
