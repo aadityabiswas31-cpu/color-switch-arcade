@@ -13198,17 +13198,22 @@
         const triggerHaptic = (type) => {
           if (!R.current.haptic) return;
           if (R.current.rm) return;
+          const HAPTIC_PATTERNS = {
+            switch: [15],
+            nearMiss: [15],
+            shieldPickup: [18, 35, 18, 35, 18],
+            checkpointReached: [70, 50, 70],
+            boostStart: [30, 25, 30, 25, 30, 25, 30, 25, 30],
+            shieldBreak: [150, 60, 60],
+            checkpointRespawn: [40, 40, 80, 40, 120],
+            hit: [400],
+            win: [40, 40, 40, 40, 40, 40, 40, 40, 300]
+          };
+          const pat = HAPTIC_PATTERNS[type];
+          if (!pat) return;
           if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
             try {
-              if (type === 'switch') navigator.vibrate(15);
-              else if (type === 'hit') navigator.vibrate(40);
-              else if (type === 'win') navigator.vibrate([25, 40, 35]);
-              else if (type === 'nearMiss') navigator.vibrate([30]);
-              else if (type === 'boostStart') navigator.vibrate([50, 30, 50]);
-              else if (type === 'shieldBreak') navigator.vibrate([100, 50, 100]);
-              else if (type === 'checkpointReached') navigator.vibrate(50);
-              else if (type === 'checkpointRespawn') navigator.vibrate([60, 30, 60]);
-              else if (type === 'shieldPickup') navigator.vibrate(25);
+              navigator.vibrate(pat);
             } catch (e) { recordSwallowedError('vibrate', e); }
             return;
           }
@@ -13231,10 +13236,22 @@
               triggerHaptic._lbl = lbl;
             }
             const lbl = triggerHaptic._lbl;
-            const delays = (type === 'win') ? [0, 65] : (type === 'boostStart' || type === 'checkpointRespawn') ? [0, 80] : (type === 'shieldBreak') ? [0, 150] : [0];
-            for (let i = 0; i < delays.length; i++) {
-              if (delays[i] === 0) lbl.click();
-              else setTimeout(() => { try { lbl.click(); } catch (e) { } }, delays[i]);
+            let t = 0;
+            for (let i = 0; i < pat.length; i++) {
+              const dur = pat[i];
+              if (i % 2 === 0) {
+                const fireAt = (delay) => {
+                  if (delay === 0) lbl.click();
+                  else setTimeout(() => { try { lbl.click(); } catch (e) { } }, delay);
+                };
+                fireAt(t);
+                if (dur >= 100) {
+                  for (let extra = 60; extra < dur; extra += 60) {
+                    fireAt(t + extra);
+                  }
+                }
+              }
+              t += dur;
             }
           } catch (e) { }
         };
