@@ -2499,6 +2499,7 @@
           spawnY: cp.y,
           score: s.score || 0,
           obstaclesCleared: s.obstaclesCleared || 0,
+          boostBonus: s.boostBonus || 0,
           perfectPasses: s.perfectPasses || 0,
           itemsCollected: s.itemsCollected || 0,
           bonusPoints: s.bonusPoints || 0,
@@ -8011,6 +8012,7 @@
             score: 0,
             maxHeight: 0,
             obstaclesCleared: 0,
+            boostBonus: 0,
             perfectPasses: 0,
             itemsCollected: 0,
             bonusPoints: 0,
@@ -8312,6 +8314,7 @@
             // Restore game score and metrics from snapshot
             s.score = snap.score;
             s.obstaclesCleared = snap.obstaclesCleared;
+            s.boostBonus = snap.boostBonus || 0;
             if (cb.score) cb.score(s.score);
             if (s.level && cb.progress) {
               cb.progress({ cleared: s.obstaclesCleared, total: s.level.total });
@@ -8737,6 +8740,7 @@
             milestones: Array.from(s.milestonesAwarded),
             milestoneBonus: s.milestoneBonusTotal,
             bonusPoints: s.bonusPoints,
+            boostBonus: s.boostBonus || 0,
             bestStreak: (s.boost && s.boost.bestStreak) || 0,
             boostsTriggered: (s.boost && s.boost.boostsTriggered) || 0
           });
@@ -10583,14 +10587,18 @@
 
                         if (isPerfect) {
                           s.perfectPasses = (s.perfectPasses || 0) + 1;
-                          s.score += (s.boost && s.boost.state === 'ACTIVE') ? 15 * BOOST_CONFIG.boostScoreMultiplier : 15;
+                          const pts = (s.boost && s.boost.state === 'ACTIVE') ? 15 * BOOST_CONFIG.boostScoreMultiplier : 15;
+                          s.score += pts;
+                          if (pts > 15) s.boostBonus = (s.boostBonus || 0) + (pts - 15);
                           s.bonusPoints += 5;
                           cb.score(s.score);
                           addPopup(W / 2, o.y, 'PERFECT +15', '#25E27A', 1.1);
                           fx(o.y, '#25E27A', 20, 80);
                           cb.chord([[523, 0.1], [659, 0.1], [784, 0.12], [1046, 0.2]], 'triangle');
                         } else {
-                          s.score += (s.boost && s.boost.state === 'ACTIVE') ? 10 * BOOST_CONFIG.boostScoreMultiplier : 10;
+                          const pts = (s.boost && s.boost.state === 'ACTIVE') ? 10 * BOOST_CONFIG.boostScoreMultiplier : 10;
+                          s.score += pts;
+                          if (pts > 10) s.boostBonus = (s.boostBonus || 0) + (pts - 10);
                           cb.score(s.score);
                           addPopup(W / 2, o.y, s.boost && s.boost.state === 'ACTIVE' ? '+20' : '+10', '#FFD447', 0.9);
                           fx(o.y, '#F7F8FF', 16, 60);
@@ -12047,18 +12055,6 @@
             return _lives;
           },
           // Grant AD_LIFE_REWARD lives from watching ad without altering running anchor.
-          grantAdLife(now = Date.now()) {
-            this.tick(now);
-            _lives = Math.min(MAX_LIVES, _lives + AD_LIFE_REWARD);
-            if (_lives >= MAX_LIVES) _anchor = null;
-            _save(_lives, _anchor);
-            return _lives;
-          },
-          // Reload from localStorage (useful for page reload simulation in tests)
-          reload(now = Date.now()) {
-            _init(now);
-            return _lives;
-          },
           _computeRegen,
           isExhausted() { return _lives <= 0; }
         };
@@ -13202,18 +13198,45 @@
         const triggerHaptic = (type) => {
           if (!R.current.haptic) return;
           if (R.current.rm) return;
-          if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            try {
+              if (type === 'switch') navigator.vibrate(15);
+              else if (type === 'hit') navigator.vibrate(40);
+              else if (type === 'win') navigator.vibrate([25, 40, 35]);
+              else if (type === 'nearMiss') navigator.vibrate([30]);
+              else if (type === 'boostStart') navigator.vibrate([50, 30, 50]);
+              else if (type === 'shieldBreak') navigator.vibrate([100, 50, 100]);
+              else if (type === 'checkpointReached') navigator.vibrate(50);
+              else if (type === 'checkpointRespawn') navigator.vibrate([60, 30, 60]);
+              else if (type === 'shieldPickup') navigator.vibrate(25);
+            } catch (e) { recordSwallowedError('vibrate', e); }
+            return;
+          }
           try {
-            if (type === 'switch') navigator.vibrate(15);
-            else if (type === 'hit') navigator.vibrate(40);
-            else if (type === 'win') navigator.vibrate([25, 40, 35]);
-            else if (type === 'nearMiss') navigator.vibrate([30]);
-            else if (type === 'boostStart') navigator.vibrate([50, 30, 50]);
-            else if (type === 'shieldBreak') navigator.vibrate([100, 50, 100]);
-          else if (type === 'checkpointReached') navigator.vibrate(50);
-          else if (type === 'checkpointRespawn') navigator.vibrate([60, 30, 60]);
-          else if (type === 'shieldPickup') navigator.vibrate(25);
-          } catch (e) { recordSwallowedError('vibrate', e); }
+            if (typeof document === 'undefined' || !document.body) return;
+            if (!triggerHaptic._lbl) {
+              const inp = document.createElement('input');
+              inp.type = 'checkbox';
+              inp.setAttribute('switch', '');
+              inp.id = 'csa-ios-haptic';
+              inp.setAttribute('aria-hidden', 'true');
+              inp.tabIndex = -1;
+              inp.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;pointer-events:none;width:1px;height:1px;';
+              const lbl = document.createElement('label');
+              lbl.htmlFor = inp.id;
+              lbl.setAttribute('aria-hidden', 'true');
+              lbl.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;pointer-events:none;width:1px;height:1px;';
+              document.body.appendChild(inp);
+              document.body.appendChild(lbl);
+              triggerHaptic._lbl = lbl;
+            }
+            const lbl = triggerHaptic._lbl;
+            const delays = (type === 'win') ? [0, 65] : (type === 'boostStart' || type === 'checkpointRespawn') ? [0, 80] : (type === 'shieldBreak') ? [0, 150] : [0];
+            for (let i = 0; i < delays.length; i++) {
+              if (delays[i] === 0) lbl.click();
+              else setTimeout(() => { try { lbl.click(); } catch (e) { } }, delays[i]);
+            }
+          } catch (e) { }
         };
 
         const cv = useRef(null), g = useRef(null), R = useRef({});
@@ -14859,6 +14882,10 @@
                 runStats.perfectPasses > 0 && h('div', { className: 'reward-row' },
                   h('span', null, 'Perfect Passes (' + runStats.perfectPasses + ' × 5 bonus)'),
                   h('span', { className: 'reward-pts', style: { color: '#25E27A' } }, '+' + (runStats.perfectPasses * 5))
+                ),
+                runStats.boostBonus > 0 && h('div', { className: 'reward-row' },
+                  h('span', null, 'Boost Bonus'),
+                  h('span', { className: 'reward-pts', style: { color: '#00FFE5' } }, '+' + runStats.boostBonus)
                 ),
                 h('div', { className: 'reward-row' },
                   h('span', null, 'Color Switches (' + runStats.items + ' × 5 bonus)'),
