@@ -7596,7 +7596,7 @@
           get onRushReset() { return cbSrc.onRushReset; },
           set onRushReset(fn) { cbSrc.onRushReset = fn; }
         };
-        let dpr = Math.min(window.devicePixelRatio || 1, 3);
+        let dpr = Math.min(window.devicePixelRatio || 1, 2);
         let s = null, raf = 0, last = 0, paused = false, acc = 0, alive = true, ro = null;
         let rafResizeId = 0;
         let lastLoggedState = '';
@@ -7707,7 +7707,7 @@
 
           // Cap total canvas pixels to <= 1.6M for low-end phone performance
           const MAX_PIXELS = 1600000;
-          let baseDpr = Math.min(window.devicePixelRatio || 1, 3);
+          let baseDpr = Math.min(window.devicePixelRatio || 1, 2);
           const targetW = r.width * baseDpr;
           const targetH = r.height * baseDpr;
           if (targetW * targetH > MAX_PIXELS) {
@@ -11731,6 +11731,26 @@
               logStateTransition('paused');
             }
             draw();
+            if (typeof window !== 'undefined' && window.location && window.location.search && window.location.search.includes('debug=1')) {
+              if (!loop._fpsEl && typeof document !== 'undefined' && document.body) {
+                const el = document.createElement('div');
+                el.id = 'csa-fps-counter';
+                el.style.cssText = 'position:fixed;bottom:8px;left:8px;z-index:99999;background:rgba(0,0,0,0.65);color:#00FFE5;font:700 11px/1.2 monospace;padding:3px 6px;border-radius:4px;pointer-events:none;';
+                document.body.appendChild(el);
+                loop._fpsEl = el;
+                loop._fpsFrames = 0;
+                loop._fpsLast = t;
+              }
+              if (loop._fpsEl) {
+                loop._fpsFrames++;
+                if (t - loop._fpsLast >= 500) {
+                  const fps = Math.round((loop._fpsFrames * 1000) / (t - loop._fpsLast));
+                  loop._fpsEl.textContent = fps + ' FPS';
+                  loop._fpsFrames = 0;
+                  loop._fpsLast = t;
+                }
+              }
+            }
             frameErrorCount = 0;
             suppressedFrameErrors = 0;
           } catch (err) {
@@ -13199,7 +13219,7 @@
           if (!R.current.haptic) return;
           if (R.current.rm) return;
           const HAPTIC_PATTERNS = {
-            switch: [15],
+            switch: [8],
             nearMiss: [15],
             shieldPickup: [18, 35, 18, 35, 18],
             checkpointReached: [70, 50, 70],
@@ -13209,8 +13229,39 @@
             hit: [400],
             win: [40, 40, 40, 40, 40, 40, 40, 40, 300]
           };
+          const HAPTIC_PRIORITY = {
+            switch: 1,
+            nearMiss: 2,
+            shieldPickup: 3,
+            checkpointReached: 4,
+            boostStart: 5,
+            shieldBreak: 6,
+            checkpointRespawn: 7,
+            win: 8,
+            hit: 9
+          };
           const pat = HAPTIC_PATTERNS[type];
+          const prio = HAPTIC_PRIORITY[type] || 0;
           if (!pat) return;
+          const nowMs = Date.now();
+          if (nowMs < (triggerHaptic._endMs || 0) && prio < (triggerHaptic._prio || 0)) return;
+          let totalDur = 0;
+          for (let i = 0; i < pat.length; i++) totalDur += pat[i];
+          triggerHaptic._prio = prio;
+          triggerHaptic._endMs = nowMs + totalDur;
+          if (typeof window !== 'undefined' && window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()) {
+            try {
+              const haptics = window.Capacitor.Plugins && window.Capacitor.Plugins.Haptics;
+              if (haptics) {
+                if (type === 'switch' || type === 'nearMiss') haptics.impact({ style: 'LIGHT' });
+                else if (type === 'shieldPickup' || type === 'boostStart') haptics.impact({ style: 'MEDIUM' });
+                else if (type === 'shieldBreak' || type === 'hit') haptics.impact({ style: 'HEAVY' });
+                else if (type === 'checkpointReached' || type === 'checkpointRespawn') haptics.notification({ type: 'WARNING' });
+                else if (type === 'win') haptics.notification({ type: 'SUCCESS' });
+              }
+            } catch (e) { }
+            return;
+          }
           if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
             try {
               navigator.vibrate(pat);
@@ -13236,13 +13287,17 @@
               triggerHaptic._lbl = lbl;
             }
             const lbl = triggerHaptic._lbl;
+            if (triggerHaptic._timers) {
+              for (let i = 0; i < triggerHaptic._timers.length; i++) clearTimeout(triggerHaptic._timers[i]);
+            }
+            triggerHaptic._timers = [];
             let t = 0;
             for (let i = 0; i < pat.length; i++) {
               const dur = pat[i];
               if (i % 2 === 0) {
                 const fireAt = (delay) => {
                   if (delay === 0) lbl.click();
-                  else setTimeout(() => { try { lbl.click(); } catch (e) { } }, delay);
+                  else triggerHaptic._timers.push(setTimeout(() => { try { lbl.click(); } catch (e) { } }, delay));
                 };
                 fireAt(t);
                 if (dur >= 100) {
